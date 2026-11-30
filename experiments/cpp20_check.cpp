@@ -1,10 +1,9 @@
-#include <iostream>
-#include <concepts>
-#include <span>
 #include <array>
+#include <concepts>
+#include <iostream>
+#include <span>
 
-template <std::integral T>
-T add(T a, T b) {
+template <std::integral T> T add(T a, T b) {
     return a + b;
 }
 
