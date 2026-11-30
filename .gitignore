@@ -1,0 +1,27 @@
+# Build artifacts
+/build/
+cmake-build-*/
+*.o
+*.a
+*.so
+*.exe
+
+# Database files
+/data/
+*.db
+*.wal
+*.log
+
+# Development artifacts
+.cache/
+.vscode/
+.idea/
+.env
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+compile_commands.json
+
+# Benchmark results
+/benchmarks/results/
