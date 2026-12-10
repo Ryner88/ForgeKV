@@ -1,17 +1,46 @@
 # ForgeKV
 
-ForgeKV is a proposed Computer Science Senior Project
-at Plymouth State University.
+ForgeKV is an approved Computer Science Senior Project
+for CS 4760 at Plymouth State University.
 
-The project explores the design and implementation
-of a version-controlled key-value storage engine
-using modern C++20.
+ForgeKV is a versioned key-value storage engine built
+using C++20, with an interactive terminal interface
+and a three-node Raft consensus implementation.
 
 ## Project Status
 
-Phase 0: Development environment preparation.
+Approved for development and scheduled for Spring 2027.
 
-Final project approval is pending.
+Early development is authorized.
+
+## Project Objectives
+
+- Persistent key-value storage
+- Custom binary append-only log
+- In-memory indexing
+- Record checksums and integrity verification
+- Crash recovery and durable writes
+- Snapshot creation, comparison and restoration
+- Command-line interface
+- Interactive terminal interface
+- Three-node Raft consensus
+- Leader election and log replication
+- Majority commits and failure recovery
+- Automated testing and performance benchmarking
+
+## Potential Use Cases
+
+- API identifiers
+- API keys
+- Application credentials
+- Passwords
+- Configuration management
+- Historical key-value records
+
+ForgeKV is an experimental storage engine.
+Real credentials and secrets should not be stored
+until appropriate security controls are implemented
+and independently validated.
 
 ## Development Stack
 
@@ -26,17 +55,24 @@ Final project approval is pending.
 - Git and GitHub
 - Ubuntu WSL2
 
-## Build
+## Build and Test
 
     cmake --preset gcc-debug
     cmake --build --preset gcc-debug
     ctest --preset gcc-debug
 
-## Validation
+## Development Roadmap
 
-The foundation experiment has passed all six
-CMake build presets, memory diagnostics, and
-coverage collection.
+The project follows an approved 12-week roadmap
+with authorized pre-semester development.
+
+## Current Implementation Status
+
+The development environment and foundation experiment
+have been established.
+
+Storage engine, snapshots, terminal interface and
+Raft consensus implementation are pending.
 
 ## License
 
