@@ -182,4 +182,16 @@ TEST(AppendOnlyLog, RejectsWrongModeAndInvalidSequence) {
     EXPECT_EQ(AppendOnlyLog::open(database).error, LogError::UnsupportedMode);
 }
 
+TEST(AppendOnlyLog, RejectsMissingLogForExistingDatabase) {
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    auto opened = AppendOnlyLog::open(database);
+    ASSERT_EQ(opened.error, LogError::None);
+    ASSERT_EQ(opened.log->append({Operation::Put, 1, bytes({'k'}), bytes({'v'})}), LogError::None);
+    opened.log.reset();
+    ASSERT_TRUE(std::filesystem::remove(database / "storage.log"));
+    EXPECT_EQ(AppendOnlyLog::open(database).error, LogError::Corruption);
+    EXPECT_FALSE(std::filesystem::exists(database / "storage.log"));
+}
+
 } // namespace

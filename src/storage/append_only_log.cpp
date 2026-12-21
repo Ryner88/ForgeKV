@@ -118,6 +118,23 @@ OpenLogResult AppendOnlyLog::open(const std::filesystem::path& directory) {
     if (directory_fd < 0) {
         return {LogError::Io, nullptr};
     }
+    struct stat mode_info = {};
+    const bool mode_exists = ::fstatat(directory_fd, "MODE", &mode_info, AT_SYMLINK_NOFOLLOW) == 0;
+    if (!mode_exists && errno != ENOENT) {
+        ::close(directory_fd);
+        return {LogError::Io, nullptr};
+    }
+    struct stat existing_log = {};
+    const bool log_exists =
+        ::fstatat(directory_fd, "storage.log", &existing_log, AT_SYMLINK_NOFOLLOW) == 0;
+    if (!log_exists && errno != ENOENT) {
+        ::close(directory_fd);
+        return {LogError::Io, nullptr};
+    }
+    if (mode_exists && !log_exists) {
+        ::close(directory_fd);
+        return {LogError::Corruption, nullptr};
+    }
     const int log_fd = ::openat(directory_fd, "storage.log",
                                 O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (log_fd < 0) {
