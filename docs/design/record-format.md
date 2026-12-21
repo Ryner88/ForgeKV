@@ -1,6 +1,6 @@
 # Binary Record Format (Version 1)
 
-Status: proposed implementation contract for Week 1. No storage records exist yet.
+Status: version 1 codec implementation in progress; persistent log storage is pending.
 
 ## Scope
 
