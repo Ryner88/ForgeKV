@@ -61,6 +61,20 @@ and independently validated.
     cmake --build --preset gcc-debug
     ctest --preset gcc-debug
 
+GoogleTest is fetched at a pinned release when a compatible local package is unavailable.
+
+## Code Quality
+
+The CI workflow builds and tests with GCC and Clang. It also checks C++ formatting,
+runs Clang-Tidy and Cppcheck, and scans commits with Gitleaks. Cppcheck and Gitleaks
+are project quality controls, not academic requirements.
+
+Local checks, when the tools are installed:
+
+    git ls-files -z '*.cpp' '*.hpp' '*.h' | xargs -0 -r clang-format --dry-run --Werror
+    clang-tidy experiments/cpp20_check.cpp tests/unit/cpp20_environment_test.cpp -p build/gcc --quiet
+    cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --suppress=missingIncludeSystem experiments tests/unit
+
 ## Development Roadmap
 
 The project follows an approved 12-week roadmap
