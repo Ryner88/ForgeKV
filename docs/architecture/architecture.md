@@ -85,4 +85,4 @@ ForgeKV is experimental and is not currently suitable for storing real API keys,
 
 ## Implementation Status
 
-This document describes the proposed technical architecture aligned with the approved project. Detailed record formats, durability guarantees, network protocols, cluster read semantics, and storage-to-Raft interfaces will be defined in separate specifications. The existing foundation experiment validates development infrastructure, not the storage engine or Raft implementation.
+This document describes the proposed technical architecture aligned with the approved project. Week 1 specifications define the [record format](../design/record-format.md), [storage engine](../design/storage-engine.md), [durability and recovery](../design/durability.md), and [storage-to-Raft interface](../design/storage-raft-interface.md). Network message formats remain to be specified. The existing foundation experiment validates development infrastructure, not the storage engine or Raft implementation.
