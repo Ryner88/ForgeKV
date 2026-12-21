@@ -73,7 +73,7 @@ Local checks, when the tools are installed:
 
     git ls-files -z '*.cpp' '*.hpp' '*.h' | xargs -0 -r clang-format --dry-run --Werror
     clang-tidy experiments/cpp20_check.cpp tests/unit/cpp20_environment_test.cpp -p build/gcc --quiet
-    cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --suppress=missingIncludeSystem -Ibuild/gcc/_deps/googletest-src/googletest/include experiments tests/unit
+    cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --suppress=missingIncludeSystem experiments tests/unit
 
 ## Development Roadmap
 

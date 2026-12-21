@@ -38,7 +38,7 @@ jobs:
       - name: Clang-Tidy
         run: clang-tidy experiments/cpp20_check.cpp tests/unit/cpp20_environment_test.cpp -p build/gcc --quiet
       - name: Cppcheck
-        run: cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --suppress=missingIncludeSystem -Ibuild/gcc/_deps/googletest-src/googletest/include experiments tests/unit
+        run: cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --suppress=missingIncludeSystem experiments tests/unit
 
   secrets:
     runs-on: ubuntu-latest
