@@ -4,7 +4,7 @@ Status: proposed implementation contract for Week 1. The storage engine is not i
 
 ## Ownership and files
 
-One process owns one database directory at a time. Opening it requires an exclusive lock; failure to acquire the lock is an error. The directory contains `storage.log` and a durable `MODE` file containing exactly `FKV-MODE-1 standalone\n` or `FKV-MODE-1 cluster\n`. Cluster mode also has separate Raft files. Initial creation of `MODE` and `storage.log` must be synced with the directory before a write is acknowledged. The storage log uses the [version 1 record format](record-format.md). The engine never edits a valid historical record in place. Lock mechanics and Raft file layouts will be fixed with their implementations.
+One process owns one database directory at a time. Opening it requires an exclusive lock; failure to acquire the lock is an error. The directory contains `storage.log` and a durable `MODE` file containing exactly `FKV-MODE-1 standalone\n` or `FKV-MODE-1 cluster\n`. Cluster mode also has separate Raft files. Initial creation of the database directory requires syncing its parent directory; initial creation of `MODE`, `storage.log`, and any Raft log or metadata file requires syncing the database directory before an operation that relies on the file is acknowledged. The storage log uses the [version 1 record format](record-format.md). The engine never edits a valid historical record in place. Lock mechanics and Raft file layouts will be fixed with their implementations.
 
 ## Operations
 
@@ -20,7 +20,7 @@ PUT and DELETE are serialized per database. Keys and values are opaque bytes and
 
 The in-memory index maps each key to the offset and value length of its latest valid PUT, or to a tombstone state. On startup, replay begins at offset zero and validates each frame before updating the index. A valid DELETE hides the key but does not remove earlier records. Replay also reconstructs the latest sequence number. The index is a cache of validated log history; it is not a separately authoritative file.
 
-The replay policy distinguishes an incomplete final frame from a fully present frame that fails validation. An incomplete final frame can be removed only under the conditions in [durability.md](durability.md). A bad checksum, invalid field, sequence gap, or damage before the end is corruption and makes opening fail. The engine must not silently skip or overwrite damaged records.
+The replay policy distinguishes an incomplete final frame from a fully present frame that fails validation. A complete header must pass its header checksum and field validation before a short payload is classified as an incomplete tail. An incomplete final frame can be removed only under the conditions in [durability.md](durability.md). A bad checksum, invalid field, sequence gap, or damage before the end is corruption and makes opening fail. The engine must not silently skip or overwrite damaged records.
 
 ## Modes and boundaries
 
@@ -30,4 +30,4 @@ Snapshot create, compare, and restore are standalone-only operations. Cluster sn
 
 ## Errors and acceptance tests
 
-The public API distinguishes NotFound, InvalidArgument, UnsupportedMode, Corruption, LockUnavailable, and I/O failure. Disk-full and sync failures are I/O failures and cannot be acknowledged as successful writes. Tests must cover binary keys and values, zero-length PUT values, repeated PUT and DELETE, missing-key DELETE, concurrent reads and writes, replay, invalid lengths, checksums, partial tails, and wrong-mode opening.
+The public API distinguishes NotFound, InvalidArgument, UnsupportedMode, Unavailable, Corruption, LockUnavailable, and I/O failure. Cluster operations return Unavailable when no leader or quorum can be confirmed; an indeterminate write response does not promise that the operation was absent. Disk-full and sync failures are I/O failures and cannot be acknowledged as successful writes. Tests must cover binary keys and values, zero-length PUT values, repeated PUT and DELETE, missing-key DELETE, concurrent reads and writes, replay, invalid lengths, checksums, partial tails, and wrong-mode opening.

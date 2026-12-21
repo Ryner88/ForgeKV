@@ -44,7 +44,7 @@ flowchart TD
 
 The storage engine appends records to a custom binary log. The in-memory index identifies the latest valid value for each key. DELETE operations append tombstones instead of overwriting historical records. Checksums detect accidental corruption; they do not provide cryptographic authentication.
 
-Recovery reconstructs state from intact records and handles incomplete writes and damaged records according to the forthcoming recovery specification. The specification must define record layout, byte order, size limits, synchronization, acknowledgement rules, and corruption handling before implementation. A successful durable write must meet the documented persistence guarantees.
+Recovery reconstructs state from intact records and handles incomplete writes and damaged records according to the [durability and recovery specification](../design/durability.md). The [record format](../design/record-format.md) defines byte order, size limits, and checksums. A successful durable write must meet the documented persistence guarantees.
 
 ## Snapshot Architecture
 
@@ -67,7 +67,7 @@ The leader role can change. The cluster consists of three local processes with f
 
 The consensus layer must support leader election, heartbeats, persistent term and vote state, log consistency, replication of PUT and DELETE, and ordered application of committed operations. Majority replication is subject to Raft's term-based commit rules. The design must prevent a minority from committing new writes and preserve acknowledged writes after leader loss within the documented crash and network-disconnection failure model.
 
-The Raft log and storage log have distinct responsibilities. The storage-to-Raft interface must define ordered and restart-safe application, recovery reconciliation, and acknowledgement timing. Cluster GET operations must be served by the leader after a Raft read barrier confirms leadership and the local state machine has applied all preceding committed entries. The detailed read protocol belongs in the cluster specification; follower reads are unsupported. Uncommitted operations must not become visible through the replicated state machine.
+The Raft log and storage log have distinct responsibilities. The [storage-to-Raft interface](../design/storage-raft-interface.md) defines ordered and restart-safe application, recovery reconciliation, acknowledgement timing, and cluster read barriers. Cluster GET operations must be served by the leader after a Raft read barrier confirms leadership and the local state machine has applied all preceding committed entries. Follower reads are unsupported. Uncommitted operations must not become visible through the replicated state machine.
 
 ## Terminal Interface
 
