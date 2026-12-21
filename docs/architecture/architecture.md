@@ -26,7 +26,7 @@ flowchart TD
     CLI[Command Line Interface] --> API[ForgeKV Core API]
     TUI[Terminal User Interface] --> API
     API -->|Standalone operations| STORE[Storage Engine]
-    API -->|Standalone snapshots| SNAP[Snapshot Manager]
+    API -->|Standalone snapshots only| SNAP[Snapshot Manager]
     SNAP --> STORE
     API -->|Cluster writes| RAFT[Raft Consensus]
     RAFT <--> NET[Network Layer]
@@ -48,7 +48,7 @@ Recovery reconstructs state from intact records and handles incomplete writes an
 
 ## Snapshot Architecture
 
-Snapshots preserve saved database states and support creation, comparison, and restoration without discarding history. Snapshot management is demonstrated in standalone mode. A local snapshot restore must not modify replicated cluster state outside consensus. Network snapshot transfer is excluded.
+Snapshots preserve saved database states and support creation, comparison, and restoration without discarding history. Snapshot management is available only in standalone mode. Cluster snapshot restoration is unsupported; the cluster API must reject it so a local restore cannot bypass consensus or make nodes diverge. Network snapshot transfer is excluded.
 
 ## Raft Consensus Architecture
 
@@ -67,7 +67,7 @@ The leader role can change. The cluster consists of three local processes with f
 
 The consensus layer must support leader election, heartbeats, persistent term and vote state, log consistency, replication of PUT and DELETE, and ordered application of committed operations. Majority replication is subject to Raft's term-based commit rules. The design must prevent a minority from committing new writes and preserve acknowledged writes after leader loss within the documented crash and network-disconnection failure model.
 
-The Raft log and storage log have distinct responsibilities. The storage-to-Raft interface must define ordered and restart-safe application, recovery reconciliation, and acknowledgement timing. Cluster read semantics remain to be specified. Uncommitted operations must not become visible through the replicated state machine.
+The Raft log and storage log have distinct responsibilities. The storage-to-Raft interface must define ordered and restart-safe application, recovery reconciliation, and acknowledgement timing. Cluster GET operations must be served by the leader after a Raft read barrier confirms leadership and the local state machine has applied all preceding committed entries. The detailed read protocol belongs in the cluster specification; follower reads are unsupported. Uncommitted operations must not become visible through the replicated state machine.
 
 ## Terminal Interface
 

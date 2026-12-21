@@ -47,7 +47,9 @@ Validate all three operations through automated tests.
 
 ## Week 6: Terminal Interface and Networking
 
-Implement terminal browsing of keys and snapshots.
+Implement and test command-line database and local
+snapshot commands. Implement terminal browsing of
+keys and snapshots.
 Define network messages and fixed three-node
 cluster configuration.
 
@@ -60,7 +62,8 @@ Raft term and vote state across restarts.
 
 Implement replication of PUT and DELETE operations.
 Apply committed entries in order according to
-Raft majority commit rules.
+Raft majority commit rules. Implement leader-only
+cluster GET with a Raft read barrier.
 
 ## Week 9: Metrics and Failure Testing
 

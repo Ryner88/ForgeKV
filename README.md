@@ -3,9 +3,9 @@
 ForgeKV is an approved Computer Science Senior Project
 for CS 4760 at Plymouth State University.
 
-ForgeKV is a versioned key-value storage engine built
-using C++20, with an interactive terminal interface
-and a three-node Raft consensus implementation.
+ForgeKV is a planned versioned key-value storage engine
+using C++20. Its approved scope includes an interactive
+terminal interface and three-node Raft consensus.
 
 ## Project Status
 
