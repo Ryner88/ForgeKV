@@ -1,6 +1,6 @@
 # Binary Record Format (Version 1)
 
-Status: version 1 codec implementation in progress; persistent log storage is pending.
+Status: version 1 codec implemented; persistent log storage is pending.
 
 ## Scope
 
