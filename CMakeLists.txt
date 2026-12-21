@@ -27,13 +27,16 @@ target_compile_options(
 enable_testing()
 
 include(FetchContent)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
 find_package(GTest 1.18 CONFIG QUIET)
 if(NOT GTest_FOUND)
     set(BUILD_GMOCK OFF CACHE BOOL "Build GoogleMock" FORCE)
     FetchContent_Declare(
         googletest
         URL https://github.com/google/googletest/archive/refs/tags/v1.18.0.tar.gz
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        URL_HASH SHA256=6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5
     )
     FetchContent_MakeAvailable(googletest)
 endif()
