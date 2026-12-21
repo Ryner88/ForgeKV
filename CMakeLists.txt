@@ -26,6 +26,26 @@ target_compile_options(
 
 enable_testing()
 
+include(FetchContent)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+find_package(GTest 1.18 CONFIG QUIET)
+if(NOT GTest_FOUND)
+    set(BUILD_GMOCK OFF CACHE BOOL "Build GoogleMock" FORCE)
+    FetchContent_Declare(
+        googletest
+        URL https://github.com/google/googletest/archive/refs/tags/v1.18.0.tar.gz
+        URL_HASH SHA256=6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5
+    )
+    FetchContent_MakeAvailable(googletest)
+endif()
+
+add_executable(forgekv_tests tests/unit/cpp20_environment_test.cpp)
+target_link_libraries(forgekv_tests PRIVATE GTest::gtest_main)
+include(GoogleTest)
+gtest_discover_tests(forgekv_tests)
+
 add_test(
     NAME foundation_cpp20
     COMMAND forgekv_foundation
