@@ -26,6 +26,10 @@ target_compile_options(
 
 enable_testing()
 
+add_library(forgekv_record_codec src/serialization/record_codec.cpp)
+target_include_directories(forgekv_record_codec PUBLIC include)
+target_compile_options(forgekv_record_codec PRIVATE -Wall -Wextra -Wpedantic)
+
 include(FetchContent)
 if(POLICY CMP0135)
     cmake_policy(SET CMP0135 NEW)
@@ -41,8 +45,8 @@ if(NOT GTest_FOUND)
     FetchContent_MakeAvailable(googletest)
 endif()
 
-add_executable(forgekv_tests tests/unit/cpp20_environment_test.cpp)
-target_link_libraries(forgekv_tests PRIVATE GTest::gtest_main)
+add_executable(forgekv_tests tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp)
+target_link_libraries(forgekv_tests PRIVATE GTest::gtest_main forgekv_record_codec)
 include(GoogleTest)
 gtest_discover_tests(forgekv_tests)
 
