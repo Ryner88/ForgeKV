@@ -128,7 +128,7 @@ OpenLogResult AppendOnlyLog::open(const std::filesystem::path& directory) {
     if (::flock(log_fd, LOCK_EX | LOCK_NB) != 0) {
         return {errno == EWOULDBLOCK ? LogError::LockUnavailable : LogError::Io, nullptr};
     }
-    struct stat log_info {};
+    struct stat log_info = {};
     if (::fstat(log_fd, &log_info) != 0) {
         return {LogError::Io, nullptr};
     }
@@ -167,7 +167,7 @@ LogError AppendOnlyLog::recover() {
 
 LogError AppendOnlyLog::traverse(const std::function<void(const Record&, std::uint64_t)>& visitor,
                                  bool truncate_tail) const {
-    struct stat info {};
+    struct stat info = {};
     if (::fstat(log_fd_, &info) != 0 || info.st_size < 0) {
         return LogError::Io;
     }
