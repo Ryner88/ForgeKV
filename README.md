@@ -80,6 +80,10 @@ Local checks, when the tools are installed:
 The project follows an approved 12-week roadmap
 with authorized pre-semester development.
 
+The Week 1 technical contracts cover the [record format](docs/design/record-format.md),
+[storage engine](docs/design/storage-engine.md), [durability](docs/design/durability.md),
+and [storage-to-Raft interface](docs/design/storage-raft-interface.md).
+
 ## Current Implementation Status
 
 The development environment and foundation experiment

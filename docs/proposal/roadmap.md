@@ -23,6 +23,9 @@ Official timeline: 12 weeks
 Define the binary record layout, durability rules,
 and storage-to-Raft interface.
 
+See the [Week 1 design specifications](../design/record-format.md)
+for the record format and linked storage contracts.
+
 ## Week 2: Persistent Storage
 
 Implement PUT and GET using an append-only binary log.
