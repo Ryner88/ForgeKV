@@ -1,12 +1,15 @@
 #include "forgekv/append_only_log.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <gtest/gtest.h>
@@ -192,6 +195,88 @@ TEST(AppendOnlyLog, RejectsMissingLogForExistingDatabase) {
     ASSERT_TRUE(std::filesystem::remove(database / "storage.log"));
     EXPECT_EQ(AppendOnlyLog::open(database).error, LogError::Corruption);
     EXPECT_FALSE(std::filesystem::exists(database / "storage.log"));
+}
+
+TEST(AppendOnlyLog, SerializesConcurrentAppends) {
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    auto opened = AppendOnlyLog::open(database);
+    ASSERT_EQ(opened.error, LogError::None);
+    const Record record{Operation::Put, 1, bytes({'k'}), bytes({'v'})};
+    std::atomic<bool> start = false;
+    LogError results[2] = {};
+    std::thread first([&] {
+        while (!start.load()) {
+            std::this_thread::yield();
+        }
+        results[0] = opened.log->append(record);
+    });
+    std::thread second([&] {
+        while (!start.load()) {
+            std::this_thread::yield();
+        }
+        results[1] = opened.log->append(record);
+    });
+    start.store(true);
+    first.join();
+    second.join();
+    EXPECT_NE(results[0], results[1]);
+    EXPECT_EQ(opened.log->last_sequence(), 1);
+    opened.log.reset();
+    auto reopened = AppendOnlyLog::open(database);
+    ASSERT_EQ(reopened.error, LogError::None);
+    EXPECT_EQ(reopened.log->last_sequence(), 1);
+}
+
+TEST(AppendOnlyLog, RejectsUnsafeDatabasePathsAndFileTypes) {
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    auto opened = AppendOnlyLog::open(database);
+    ASSERT_EQ(opened.error, LogError::None);
+    opened.log.reset();
+
+    const auto alias = temporary.path() / "alias";
+    ASSERT_EQ(::symlink(database.c_str(), alias.c_str()), 0);
+    EXPECT_EQ(AppendOnlyLog::open(alias).error, LogError::UnsafePath);
+
+    ASSERT_EQ(::chmod(database.c_str(), 0777), 0);
+    EXPECT_EQ(AppendOnlyLog::open(database).error, LogError::UnsafePath);
+    ASSERT_EQ(::chmod(database.c_str(), 0700), 0);
+
+    const auto log_path = database / "storage.log";
+    ASSERT_EQ(::chmod(log_path.c_str(), 0666), 0);
+    EXPECT_EQ(AppendOnlyLog::open(database).error, LogError::UnsafePath);
+    ASSERT_EQ(::chmod(log_path.c_str(), 0600), 0);
+
+    const auto mode_path = database / "MODE";
+    ASSERT_EQ(::chmod(mode_path.c_str(), 0666), 0);
+    EXPECT_EQ(AppendOnlyLog::open(database).error, LogError::UnsafePath);
+    ASSERT_EQ(::chmod(mode_path.c_str(), 0600), 0);
+
+    ASSERT_TRUE(std::filesystem::remove(mode_path));
+    ASSERT_EQ(::mkfifo(mode_path.c_str(), 0600), 0);
+    EXPECT_EQ(AppendOnlyLog::open(database).error, LogError::UnsafePath);
+    ASSERT_TRUE(std::filesystem::remove(mode_path));
+    ASSERT_EQ(AppendOnlyLog::open(database).error, LogError::None);
+
+    ASSERT_TRUE(std::filesystem::remove(log_path));
+    ASSERT_EQ(::mkfifo(log_path.c_str(), 0600), 0);
+    EXPECT_EQ(AppendOnlyLog::open(database).error, LogError::UnsafePath);
+}
+
+TEST(AppendOnlyLog, ReplacesStaleTemporaryModeMarker) {
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    std::filesystem::create_directory(database);
+    ASSERT_EQ(::chmod(database.c_str(), 0700), 0);
+    {
+        std::ofstream marker(database / "MODE.tmp");
+        marker << "partial";
+    }
+    auto opened = AppendOnlyLog::open(database);
+    ASSERT_EQ(opened.error, LogError::None);
+    EXPECT_FALSE(std::filesystem::exists(database / "MODE.tmp"));
+    EXPECT_TRUE(std::filesystem::exists(database / "MODE"));
 }
 
 } // namespace

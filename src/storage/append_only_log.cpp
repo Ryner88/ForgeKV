@@ -3,7 +3,9 @@
 #include <array>
 #include <cerrno>
 #include <limits>
+#include <mutex>
 #include <span>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <vector>
@@ -19,6 +21,57 @@ namespace {
 
 constexpr std::string_view kStandaloneMode = "FKV-MODE-1 standalone\n";
 constexpr std::string_view kClusterMode = "FKV-MODE-1 cluster\n";
+
+class ScopedFd {
+  public:
+    explicit ScopedFd(int fd) : fd_(fd) {
+    }
+    ScopedFd(const ScopedFd&) = delete;
+    ScopedFd& operator=(const ScopedFd&) = delete;
+    ~ScopedFd() {
+        if (fd_ >= 0) {
+            ::close(fd_);
+        }
+    }
+    int get() const {
+        return fd_;
+    }
+
+  private:
+    int fd_;
+};
+
+LogError validate_private_file(int fd, bool directory) {
+    struct stat info = {};
+    if (::fstat(fd, &info) != 0) {
+        return LogError::Io;
+    }
+    if ((directory ? !S_ISDIR(info.st_mode) : !S_ISREG(info.st_mode)) ||
+        info.st_uid != ::geteuid() || (info.st_mode & 0077) != 0) {
+        return LogError::UnsafePath;
+    }
+    return LogError::None;
+}
+
+int open_parent_without_symlinks(const std::filesystem::path& parent) {
+    int current = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (current < 0) {
+        return -1;
+    }
+    for (const auto& component : parent) {
+        if (component == "/" || component == ".") {
+            continue;
+        }
+        const int next =
+            ::openat(current, component.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        ::close(current);
+        if (next < 0) {
+            return -1;
+        }
+        current = next;
+    }
+    return current;
+}
 
 bool read_exact(int fd, std::span<std::byte> bytes, std::uint64_t offset) {
     std::size_t done = 0;
@@ -61,15 +114,34 @@ std::uint32_t read_u32(std::span<const std::byte> bytes, std::size_t offset) {
 }
 
 LogError ensure_mode(int directory_fd, bool empty_log) {
-    int mode_fd = ::openat(directory_fd, "MODE", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int mode_fd = ::openat(directory_fd, "MODE", O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (mode_fd >= 0) {
-        std::array<char, 64> buffer{};
-        const auto count = ::read(mode_fd, buffer.data(), buffer.size());
-        ::close(mode_fd);
-        if (count < 0) {
-            return LogError::Io;
+        const LogError safe = validate_private_file(mode_fd, false);
+        if (safe != LogError::None) {
+            ::close(mode_fd);
+            return safe;
         }
-        const std::string_view content(buffer.data(), static_cast<std::size_t>(count));
+        std::string content;
+        std::array<char, 64> buffer{};
+        while (true) {
+            const auto count = ::read(mode_fd, buffer.data(), buffer.size());
+            if (count < 0 && errno == EINTR) {
+                continue;
+            }
+            if (count < 0) {
+                ::close(mode_fd);
+                return LogError::Io;
+            }
+            if (count == 0) {
+                break;
+            }
+            content.append(buffer.data(), static_cast<std::size_t>(count));
+            if (content.size() > buffer.size()) {
+                ::close(mode_fd);
+                return LogError::Corruption;
+            }
+        }
+        ::close(mode_fd);
         if (content == kClusterMode) {
             return LogError::UnsupportedMode;
         }
@@ -81,8 +153,11 @@ LogError ensure_mode(int directory_fd, bool empty_log) {
     if (!empty_log) {
         return LogError::Corruption;
     }
-    mode_fd =
-        ::openat(directory_fd, "MODE", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (::unlinkat(directory_fd, "MODE.tmp", 0) != 0 && errno != ENOENT) {
+        return LogError::Io;
+    }
+    mode_fd = ::openat(directory_fd, "MODE.tmp",
+                       O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (mode_fd < 0) {
         return LogError::Io;
     }
@@ -90,7 +165,11 @@ LogError ensure_mode(int directory_fd, bool empty_log) {
     const bool good =
         write_exact(mode_fd, {text, kStandaloneMode.size()}) && ::fdatasync(mode_fd) == 0;
     ::close(mode_fd);
-    return good ? LogError::None : LogError::Io;
+    if (!good || ::renameat(directory_fd, "MODE.tmp", directory_fd, "MODE") != 0) {
+        ::unlinkat(directory_fd, "MODE.tmp", 0);
+        return LogError::Io;
+    }
+    return LogError::None;
 }
 
 } // namespace
@@ -111,12 +190,22 @@ OpenLogResult AppendOnlyLog::open(const std::filesystem::path& directory) {
         return {LogError::Io, nullptr};
     }
     const auto parent = absolute.parent_path();
-    if (::mkdir(absolute.c_str(), 0700) != 0 && errno != EEXIST) {
+    ScopedFd parent_fd(open_parent_without_symlinks(parent));
+    if (parent_fd.get() < 0) {
+        return {LogError::UnsafePath, nullptr};
+    }
+    if (::mkdirat(parent_fd.get(), absolute.filename().c_str(), 0700) != 0 && errno != EEXIST) {
         return {LogError::Io, nullptr};
     }
-    const int directory_fd = ::open(absolute.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    const int directory_fd = ::openat(parent_fd.get(), absolute.filename().c_str(),
+                                      O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (directory_fd < 0) {
-        return {LogError::Io, nullptr};
+        return {LogError::UnsafePath, nullptr};
+    }
+    const LogError directory_safe = validate_private_file(directory_fd, true);
+    if (directory_safe != LogError::None) {
+        ::close(directory_fd);
+        return {directory_safe, nullptr};
     }
     struct stat mode_info = {};
     const bool mode_exists = ::fstatat(directory_fd, "MODE", &mode_info, AT_SYMLINK_NOFOLLOW) == 0;
@@ -135,13 +224,18 @@ OpenLogResult AppendOnlyLog::open(const std::filesystem::path& directory) {
         ::close(directory_fd);
         return {LogError::Corruption, nullptr};
     }
-    const int log_fd = ::openat(directory_fd, "storage.log",
-                                O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
+    const int log_fd =
+        ::openat(directory_fd, "storage.log",
+                 O_RDWR | O_CREAT | O_APPEND | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (log_fd < 0) {
         ::close(directory_fd);
         return {LogError::Io, nullptr};
     }
     auto log = std::unique_ptr<AppendOnlyLog>(new AppendOnlyLog({directory_fd, log_fd}));
+    const LogError log_safe = validate_private_file(log_fd, false);
+    if (log_safe != LogError::None) {
+        return {log_safe, nullptr};
+    }
     if (::flock(log_fd, LOCK_EX | LOCK_NB) != 0) {
         return {errno == EWOULDBLOCK ? LogError::LockUnavailable : LogError::Io, nullptr};
     }
@@ -156,13 +250,7 @@ OpenLogResult AppendOnlyLog::open(const std::filesystem::path& directory) {
     if (::fsync(directory_fd) != 0) {
         return {LogError::Io, nullptr};
     }
-    const int parent_fd = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (parent_fd < 0) {
-        return {LogError::Io, nullptr};
-    }
-    const bool parent_synced = ::fsync(parent_fd) == 0;
-    ::close(parent_fd);
-    if (!parent_synced) {
+    if (::fsync(parent_fd.get()) != 0) {
         return {LogError::Io, nullptr};
     }
     const LogError recovered = log->recover();
@@ -241,10 +329,17 @@ LogError AppendOnlyLog::traverse(const std::function<void(const Record&, std::ui
 
 LogError
 AppendOnlyLog::scan(const std::function<void(const Record&, std::uint64_t)>& visitor) const {
+    const std::shared_lock lock(mutex_);
     return traverse(visitor, false);
 }
 
+std::uint64_t AppendOnlyLog::last_sequence() const {
+    const std::shared_lock lock(mutex_);
+    return last_sequence_;
+}
+
 LogError AppendOnlyLog::append(const Record& record) {
+    const std::unique_lock lock(mutex_);
     if (!writable_) {
         return LogError::Io;
     }

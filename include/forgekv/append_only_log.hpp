@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <shared_mutex>
 
 namespace forgekv {
 
@@ -13,6 +14,7 @@ enum class LogError {
     None,
     Io,
     LockUnavailable,
+    UnsafePath,
     UnsupportedMode,
     Corruption,
     InvalidRecord,
@@ -36,9 +38,7 @@ class AppendOnlyLog {
 
     LogError append(const Record& record);
     LogError scan(const std::function<void(const Record&, std::uint64_t)>& visitor) const;
-    std::uint64_t last_sequence() const {
-        return last_sequence_;
-    }
+    std::uint64_t last_sequence() const;
 
   private:
     struct FileHandles {
@@ -53,6 +53,7 @@ class AppendOnlyLog {
 
     int directory_fd_;
     int log_fd_;
+    mutable std::shared_mutex mutex_;
     std::uint64_t last_sequence_ = 0;
     bool writable_ = true;
 };
