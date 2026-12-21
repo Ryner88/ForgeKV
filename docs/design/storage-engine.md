@@ -1,6 +1,6 @@
 # Storage Engine Specification
 
-Status: proposed implementation contract for Week 1. The storage engine is not implemented yet.
+Status: proposed implementation contract for Week 1. The append-only log is implemented; the key index and public key-value API remain pending.
 
 ## Ownership and files
 

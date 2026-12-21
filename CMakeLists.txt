@@ -30,6 +30,10 @@ add_library(forgekv_record_codec src/serialization/record_codec.cpp)
 target_include_directories(forgekv_record_codec PUBLIC include)
 target_compile_options(forgekv_record_codec PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(forgekv_append_only_log src/storage/append_only_log.cpp)
+target_link_libraries(forgekv_append_only_log PUBLIC forgekv_record_codec)
+target_compile_options(forgekv_append_only_log PRIVATE -Wall -Wextra -Wpedantic)
+
 include(FetchContent)
 if(POLICY CMP0135)
     cmake_policy(SET CMP0135 NEW)
@@ -45,8 +49,9 @@ if(NOT GTest_FOUND)
     FetchContent_MakeAvailable(googletest)
 endif()
 
-add_executable(forgekv_tests tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp)
-target_link_libraries(forgekv_tests PRIVATE GTest::gtest_main forgekv_record_codec)
+add_executable(forgekv_tests tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp
+                           tests/integration/append_only_log_test.cpp)
+target_link_libraries(forgekv_tests PRIVATE GTest::gtest_main forgekv_append_only_log)
 include(GoogleTest)
 gtest_discover_tests(forgekv_tests)
 

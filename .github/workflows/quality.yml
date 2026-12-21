@@ -36,7 +36,7 @@ jobs:
       - name: Configure
         run: cmake --preset gcc-debug
       - name: Clang-Tidy
-        run: clang-tidy experiments/cpp20_check.cpp src/serialization/record_codec.cpp tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp -p build/gcc --quiet
+        run: clang-tidy experiments/cpp20_check.cpp src/serialization/record_codec.cpp src/storage/append_only_log.cpp tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp tests/integration/append_only_log_test.cpp -p build/gcc --quiet
       - name: Cppcheck
         run: cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --suppress=missingIncludeSystem -Iinclude experiments src include
 
