@@ -72,7 +72,7 @@ are project quality controls, not academic requirements.
 Local checks, when the tools are installed:
 
     git ls-files -z '*.cpp' '*.hpp' '*.h' | xargs -0 -r clang-format --dry-run --Werror
-    clang-tidy experiments/cpp20_check.cpp src/serialization/record_codec.cpp src/storage/append_only_log.cpp tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp tests/integration/append_only_log_test.cpp -p build/gcc --quiet
+    clang-tidy experiments/cpp20_check.cpp src/serialization/record_codec.cpp src/storage/append_only_log.cpp src/storage/key_value_engine.cpp tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp tests/integration/append_only_log_test.cpp tests/integration/append_only_log_failure_test.cpp tests/integration/key_value_engine_test.cpp -p build/gcc --quiet
     cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --suppress=missingIncludeSystem -Iinclude experiments src include
 
 ## Development Roadmap
@@ -86,11 +86,42 @@ and [storage-to-Raft interface](docs/design/storage-raft-interface.md).
 
 ## Current Implementation Status
 
-The development environment, foundation experiment, binary
-record codec, and append-only storage log have been established.
+The standalone engine supports durable PUT and indexed GET.
+It rebuilds the in-memory index from the binary log when opened.
+Public DELETE, snapshots, terminal interfaces and Raft are pending.
 
-The key index, GET API, snapshots, terminal interface and
-Raft consensus implementation are pending.
+### Standalone PUT and GET
+
+Link `forgekv_key_value_engine` and include `forgekv/key_value_engine.hpp`.
+Call `KeyValueEngine::open(path)` once per database. The directory must
+be private and its parent must already exist.
+
+```cpp
+#include "forgekv/key_value_engine.hpp"
+
+#include <array>
+#include <cstddef>
+
+forgekv::EngineError example() {
+    auto db = forgekv::KeyValueEngine::open("example-db");
+    if (db.error != forgekv::EngineError::None) {
+        return db.error;
+    }
+    const std::array key{std::byte{'k'}};
+    const std::array value{std::byte{0}, std::byte{0xff}};
+    const auto status = db.engine->put(key, value);
+    if (status != forgekv::EngineError::None) {
+        return status;
+    }
+    auto result = db.engine->get(key);
+    // On success, result.value owns the bytes and can be empty.
+    return result.error;
+}
+```
+
+A missing key returns `EngineError::NotFound`. After a write or sync
+failure, close and reopen the database before reading or writing.
+Recovery can retain a complete record even if the caller saw an error.
 
 ## License
 

@@ -1,4 +1,5 @@
 #include "forgekv/append_only_log.hpp"
+#include "forgekv/key_value_engine.hpp"
 
 #include <cerrno>
 #include <cstddef>
@@ -77,12 +78,15 @@ void check_failed_append(InjectedFailure failure, std::uint64_t expected_recover
     ASSERT_EQ(opened.error, forgekv::LogError::None);
     const forgekv::Record first{forgekv::Operation::Put, 1, {std::byte{'a'}}, {std::byte{'1'}}};
     const forgekv::Record second{forgekv::Operation::Put, 2, {std::byte{'b'}}, {std::byte{'2'}}};
-    ASSERT_EQ(opened.log->append(first), forgekv::LogError::None);
+    forgekv::RecordLocation location{};
+    ASSERT_EQ(opened.log->append(first, &location), forgekv::LogError::None);
 
     injected_failure = failure;
-    EXPECT_EQ(opened.log->append(second), forgekv::LogError::Io);
+    EXPECT_EQ(opened.log->append(second, &location), forgekv::LogError::Io);
     injected_failure = InjectedFailure::None;
     EXPECT_EQ(opened.log->last_sequence(), 1);
+    EXPECT_EQ(location.sequence, 1);
+    EXPECT_EQ(opened.log->read_put(location, first.key).error, forgekv::LogError::Io);
     std::vector<forgekv::Record> visible;
     EXPECT_EQ(opened.log->scan(
                   [&](const forgekv::Record& record, std::uint64_t) { visible.push_back(record); }),
@@ -116,6 +120,69 @@ TEST(AppendOnlyLogFailure, PartialWriteHidesIncompleteTailUntilRecovery) {
 
 TEST(AppendOnlyLogFailure, NoSpaceHidesFailedWriteUntilRecovery) {
     check_failed_append(InjectedFailure::NoSpace, 1);
+}
+
+void check_failed_put(InjectedFailure failure, bool complete_frame) {
+    using forgekv::EngineError;
+    using forgekv::KeyValueEngine;
+    const std::vector<std::byte> key{std::byte{'k'}};
+    const std::vector<std::byte> first{std::byte{1}};
+    const std::vector<std::byte> second{std::byte{2}};
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    auto opened = KeyValueEngine::open(database);
+    ASSERT_EQ(opened.error, EngineError::None);
+    ASSERT_EQ(opened.engine->put(key, first), EngineError::None);
+
+    injected_failure = failure;
+    const auto error = opened.engine->put(key, second);
+    injected_failure = InjectedFailure::None;
+    ASSERT_EQ(error, EngineError::Io);
+    const auto found = opened.engine->get(key);
+    EXPECT_EQ(found.error, EngineError::Io);
+    EXPECT_TRUE(found.value.empty());
+    EXPECT_EQ(opened.engine->get(second).error, EngineError::Io);
+    EXPECT_EQ(opened.engine->put(key, first), EngineError::Io);
+
+    opened.engine.reset();
+    auto recovered = KeyValueEngine::open(database);
+    ASSERT_EQ(recovered.error, EngineError::None);
+    const auto value = recovered.engine->get(key);
+    ASSERT_EQ(value.error, EngineError::None);
+    EXPECT_EQ(value.value, complete_frame ? second : first);
+    EXPECT_EQ(recovered.engine->put(key, {}), EngineError::None);
+}
+
+TEST(KeyValueFailure, RejectsNewKeyWhenDiskIsFull) {
+    using forgekv::EngineError;
+    using forgekv::KeyValueEngine;
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    auto opened = KeyValueEngine::open(database);
+    ASSERT_EQ(opened.error, EngineError::None);
+    const std::vector<std::byte> key{std::byte{'k'}};
+    injected_failure = InjectedFailure::NoSpace;
+    const auto error = opened.engine->put(key, {});
+    injected_failure = InjectedFailure::None;
+    EXPECT_EQ(error, EngineError::Io);
+    EXPECT_EQ(opened.engine->get(key).error, EngineError::Io);
+    opened.engine.reset();
+    auto recovered = KeyValueEngine::open(database);
+    ASSERT_EQ(recovered.error, EngineError::None);
+    EXPECT_EQ(recovered.engine->get(key).error, EngineError::NotFound);
+    EXPECT_EQ(recovered.engine->put(key, {}), EngineError::None);
+}
+
+TEST(KeyValueFailure, FailedSyncRequiresRecoveryBeforeReading) {
+    check_failed_put(InjectedFailure::Sync, true);
+}
+
+TEST(KeyValueFailure, PartialOverwriteRecoversPreviousValue) {
+    check_failed_put(InjectedFailure::PartialWrite, false);
+}
+
+TEST(KeyValueFailure, DiskFullRecoversPreviousValue) {
+    check_failed_put(InjectedFailure::NoSpace, false);
 }
 
 } // namespace

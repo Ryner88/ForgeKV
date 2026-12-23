@@ -1,0 +1,65 @@
+#pragma once
+
+#include "forgekv/append_only_log.hpp"
+
+#include <cstddef>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
+#include <shared_mutex>
+#include <span>
+#include <vector>
+
+namespace forgekv {
+
+enum class EngineError {
+    None,
+    NotFound,
+    InvalidArgument,
+    UnsupportedMode,
+    Unavailable,
+    Corruption,
+    LockUnavailable,
+    UnsafePath,
+    Io,
+};
+
+class KeyValueEngine;
+
+struct OpenEngineResult {
+    EngineError error;
+    std::unique_ptr<KeyValueEngine> engine;
+};
+
+struct GetResult {
+    EngineError error;
+    std::vector<std::byte> value;
+};
+
+class KeyValueEngine {
+  public:
+    using Bytes = std::span<const std::byte>;
+
+    [[nodiscard]] static OpenEngineResult open(const std::filesystem::path& directory);
+
+    // A write or sync failure requires closing and reopening this database.
+    [[nodiscard]] EngineError put(Bytes key, Bytes value);
+    [[nodiscard]] GetResult get(Bytes key) const;
+
+  private:
+    KeyValueEngine() = default;
+
+    struct KeyLess {
+        using is_transparent = void;
+        bool operator()(Bytes left, Bytes right) const;
+    };
+
+    // Owned keys, borrowed lookups. A disengaged location represents a tombstone.
+    std::map<std::vector<std::byte>, std::optional<RecordLocation>, KeyLess> index_;
+    std::unique_ptr<AppendOnlyLog> log_;
+    mutable std::shared_mutex mutex_;
+    bool needs_recovery_ = false;
+};
+
+} // namespace forgekv

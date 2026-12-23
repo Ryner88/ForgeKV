@@ -1,6 +1,6 @@
 # Binary Record Format (Version 1)
 
-Status: version 1 codec implemented; persistent log storage is pending.
+The version 1 codec and standalone persistent log are implemented.
 
 ## Scope
 
@@ -35,4 +35,4 @@ Both checksums use CRC32C (Castagnoli), the standard reflected convention (initi
 
 A reader accepts only this version, operation codes, zero flags and reserved bytes, valid lengths, contiguous sequences, and matching header and frame checksums. It must reject an unsupported version rather than guessing its layout. An unknown or invalid frame stops replay; scanning for another magic value is prohibited because payload bytes may contain that value. The [storage engine specification](storage-engine.md) defines replay and index behavior; [durability](durability.md) defines whether an incomplete tail can be removed.
 
-Golden byte fixtures, checksum vectors, boundary lengths, truncated headers and payloads, unsupported fields, and deliberate bit flips will be added with the codec implementation in PR #4.
+See the [codec tests](../../tests/unit/record_codec_test.cpp) and [storage tests](../../tests/integration/key_value_engine_test.cpp) for executable examples.
