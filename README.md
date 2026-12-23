@@ -72,7 +72,7 @@ are project quality controls, not academic requirements.
 Local checks, when the tools are installed:
 
     git ls-files -z '*.cpp' '*.hpp' '*.h' | xargs -0 -r clang-format --dry-run --Werror
-    clang-tidy experiments/cpp20_check.cpp src/serialization/record_codec.cpp tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp -p build/gcc --quiet
+    clang-tidy experiments/cpp20_check.cpp src/serialization/record_codec.cpp src/storage/append_only_log.cpp tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp tests/integration/append_only_log_test.cpp -p build/gcc --quiet
     cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --suppress=missingIncludeSystem -Iinclude experiments src include
 
 ## Development Roadmap
@@ -86,10 +86,10 @@ and [storage-to-Raft interface](docs/design/storage-raft-interface.md).
 
 ## Current Implementation Status
 
-The development environment, foundation experiment, and
-binary record codec have been established.
+The development environment, foundation experiment, binary
+record codec, and append-only storage log have been established.
 
-Persistent storage, snapshots, terminal interface and
+The key index, GET API, snapshots, terminal interface and
 Raft consensus implementation are pending.
 
 ## License
