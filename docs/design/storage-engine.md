@@ -1,10 +1,10 @@
 # Storage Engine Specification
 
-Status: proposed implementation contract for Week 1. The append-only log is implemented; the key index and public key-value API remain pending.
+Standalone PUT and GET are implemented. The public DELETE operation and cluster operations remain planned.
 
 ## Ownership and files
 
-One process owns one database directory at a time. Opening it requires an exclusive lock; failure to acquire the lock is an error. The directory contains `storage.log` and a durable `MODE` file containing exactly `FKV-MODE-1 standalone\n` or `FKV-MODE-1 cluster\n`. Cluster mode also has separate Raft files. Initial creation of the database directory requires syncing its parent directory; initial creation of `MODE`, `storage.log`, and any Raft log or metadata file requires syncing the database directory before an operation that relies on the file is acknowledged. The storage log uses the [version 1 record format](record-format.md). The engine never edits a valid historical record in place. Lock mechanics and Raft file layouts will be fixed with their implementations.
+One process owns one database directory at a time. Opening it requires an exclusive lock; failure to acquire the lock is an error. The directory contains `storage.log` and a durable `MODE` file containing exactly `FKV-MODE-1 standalone\n` or `FKV-MODE-1 cluster\n`. Cluster mode also has separate Raft files. Initial creation of the database directory requires syncing its parent directory; initial creation of `MODE`, `storage.log`, and any Raft log or metadata file requires syncing the database directory before an operation that relies on the file is acknowledged. The storage log uses the [version 1 record format](record-format.md). The engine never edits a valid historical record in place. The log holds an exclusive advisory lock for the lifetime of the handle. Raft file layouts remain pending.
 
 ## Operations
 
@@ -21,6 +21,14 @@ PUT and DELETE are serialized per database. Keys and values are opaque bytes and
 The in-memory index maps each key to the offset and value length of its latest valid PUT, or to a tombstone state. On startup, replay begins at offset zero and validates each frame before updating the index. A valid DELETE hides the key but does not remove earlier records. Replay also reconstructs the latest sequence number. The index is a cache of validated log history; it is not a separately authoritative file.
 
 The replay policy distinguishes an incomplete final frame from a fully present frame that fails validation. A complete header must pass its header checksum and field validation before a short payload is classified as an incomplete tail. An incomplete final frame can be removed only under the conditions in [durability.md](durability.md). A bad checksum, invalid field, sequence gap, or damage before the end is corruption and makes opening fail. The engine must not silently skip or overwrite damaged records.
+
+### Standalone implementation
+
+`KeyValueEngine::open` builds a private ordered map during the log's recovery pass. A failed open discards the partial map. Each entry owns its binary key and stores the latest PUT offset, sequence and value length, or a tombstone for an existing DELETE record. Values stay in the log.
+
+A writer holds the engine lock exclusively from sequence allocation through index publication. It reserves index space before the append and publishes the location only after the log sync succeeds. A write or sync failure makes both PUT and GET return an I/O error until reopen, including lookups of missing keys. Reopening decides which complete records survived.
+
+Readers share the engine lock through lookup and positional read. GET uses the bounded indexed lengths to read one frame, validates both checksums and the expected sequence, then checks the operation, key and value length. The caller receives an owned byte vector. A successful empty value and a missing key have different result codes.
 
 ## Modes and boundaries
 

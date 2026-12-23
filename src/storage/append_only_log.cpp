@@ -1,5 +1,6 @@
 #include "forgekv/append_only_log.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <limits>
@@ -8,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -73,7 +75,7 @@ int open_parent_without_symlinks(const std::filesystem::path& parent) {
     return current;
 }
 
-bool read_exact(int fd, std::span<std::byte> bytes, std::uint64_t offset) {
+LogError read_exact(int fd, std::span<std::byte> bytes, std::uint64_t offset) {
     std::size_t done = 0;
     while (done < bytes.size()) {
         const auto count = ::pread(fd, bytes.data() + done, bytes.size() - done,
@@ -82,11 +84,11 @@ bool read_exact(int fd, std::span<std::byte> bytes, std::uint64_t offset) {
             continue;
         }
         if (count <= 0) {
-            return false;
+            return count == 0 ? LogError::Corruption : LogError::Io;
         }
         done += static_cast<std::size_t>(count);
     }
-    return true;
+    return LogError::None;
 }
 
 bool write_exact(int fd, std::span<const std::byte> bytes) {
@@ -183,7 +185,7 @@ AppendOnlyLog::~AppendOnlyLog() {
     ::close(directory_fd_);
 }
 
-OpenLogResult AppendOnlyLog::open(const std::filesystem::path& directory) {
+OpenLogResult AppendOnlyLog::open(const std::filesystem::path& directory, const Visitor& replay) {
     std::error_code path_error;
     const auto absolute = std::filesystem::absolute(directory, path_error).lexically_normal();
     if (path_error || absolute.filename().empty()) {
@@ -253,25 +255,26 @@ OpenLogResult AppendOnlyLog::open(const std::filesystem::path& directory) {
     if (::fsync(parent_fd.get()) != 0) {
         return {LogError::Io, nullptr};
     }
-    const LogError recovered = log->recover();
+    const LogError recovered = log->recover(replay);
     if (recovered != LogError::None) {
         return {recovered, nullptr};
     }
     return {LogError::None, std::move(log)};
 }
 
-LogError AppendOnlyLog::recover() {
-    std::uint64_t count = 0;
-    const LogError result =
-        traverse([&count](const Record& record, std::uint64_t) { count = record.sequence; }, true);
-    if (result == LogError::None) {
-        last_sequence_ = count;
-    }
-    return result;
+LogError AppendOnlyLog::recover(const Visitor& replay) {
+    return traverse(
+        [&](const Record& record, std::uint64_t offset) {
+            last_sequence_ = record.sequence;
+            end_offset_ = offset + kRecordHeaderSize + record.key.size() + record.value.size();
+            if (replay) {
+                replay(record, offset);
+            }
+        },
+        true);
 }
 
-LogError AppendOnlyLog::traverse(const std::function<void(const Record&, std::uint64_t)>& visitor,
-                                 bool truncate_tail) const {
+LogError AppendOnlyLog::traverse(const Visitor& visitor, bool truncate_tail) const {
     struct stat info = {};
     if (::fstat(log_fd_, &info) != 0 || info.st_size < 0) {
         return LogError::Io;
@@ -285,8 +288,9 @@ LogError AppendOnlyLog::traverse(const std::function<void(const Record&, std::ui
             break;
         }
         std::array<std::byte, kRecordHeaderSize> header{};
-        if (!read_exact(log_fd_, header, offset)) {
-            return LogError::Io;
+        const auto header_error = read_exact(log_fd_, header, offset);
+        if (header_error != LogError::None) {
+            return header_error;
         }
         const auto header_result = decode_record(header, sequence);
         if (header_result.error != CodecError::TruncatedPayload &&
@@ -299,8 +303,9 @@ LogError AppendOnlyLog::traverse(const std::function<void(const Record&, std::ui
             break;
         }
         std::vector<std::byte> frame(static_cast<std::size_t>(frame_size));
-        if (!read_exact(log_fd_, frame, offset)) {
-            return LogError::Io;
+        const auto frame_error = read_exact(log_fd_, frame, offset);
+        if (frame_error != LogError::None) {
+            return frame_error;
         }
         const auto decoded = decode_record(frame, sequence);
         if (decoded.error != CodecError::None || !decoded.record.has_value()) {
@@ -327,8 +332,7 @@ LogError AppendOnlyLog::traverse(const std::function<void(const Record&, std::ui
     return LogError::None;
 }
 
-LogError
-AppendOnlyLog::scan(const std::function<void(const Record&, std::uint64_t)>& visitor) const {
+LogError AppendOnlyLog::scan(const Visitor& visitor) const {
     const std::shared_lock lock(mutex_);
     if (!writable_) {
         return LogError::Io;
@@ -341,7 +345,36 @@ std::uint64_t AppendOnlyLog::last_sequence() const {
     return last_sequence_;
 }
 
-LogError AppendOnlyLog::append(const Record& record) {
+LogValueResult AppendOnlyLog::read_put(const RecordLocation& location,
+                                       std::span<const std::byte> key) const {
+    const std::shared_lock lock(mutex_);
+    if (!writable_) {
+        return {LogError::Io, {}};
+    }
+    if (key.empty() || key.size() > kMaxKeySize || location.value_size > kMaxValueSize) {
+        return {LogError::InvalidRecord, {}};
+    }
+    // Size the read from bounded index metadata, never from unverified disk bytes.
+    const auto size = kRecordHeaderSize + key.size() + location.value_size;
+    if (location.offset > end_offset_ || size > end_offset_ - location.offset) {
+        return {LogError::Corruption, {}};
+    }
+    std::vector<std::byte> frame(size);
+    const auto error = read_exact(log_fd_, frame, location.offset);
+    if (error != LogError::None) {
+        return {error, {}};
+    }
+    auto decoded = decode_record(frame, location.sequence);
+    if (decoded.error != CodecError::None || !decoded.record || decoded.consumed != size ||
+        decoded.record->operation != Operation::Put ||
+        decoded.record->value.size() != location.value_size ||
+        !std::ranges::equal(decoded.record->key, key)) {
+        return {LogError::Corruption, {}};
+    }
+    return {LogError::None, std::move(decoded.record->value)};
+}
+
+LogError AppendOnlyLog::append(const Record& record, RecordLocation* location) {
     const std::unique_lock lock(mutex_);
     if (!writable_) {
         return LogError::Io;
@@ -358,6 +391,10 @@ LogError AppendOnlyLog::append(const Record& record) {
         writable_ = false;
         return LogError::Io;
     }
+    if (location != nullptr) {
+        *location = {end_offset_, record.sequence, record.value.size()};
+    }
+    end_offset_ += encoded.bytes.size();
     last_sequence_ = record.sequence;
     return LogError::None;
 }
