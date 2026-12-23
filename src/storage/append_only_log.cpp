@@ -330,6 +330,9 @@ LogError AppendOnlyLog::traverse(const std::function<void(const Record&, std::ui
 LogError
 AppendOnlyLog::scan(const std::function<void(const Record&, std::uint64_t)>& visitor) const {
     const std::shared_lock lock(mutex_);
+    if (!writable_) {
+        return LogError::Io;
+    }
     return traverse(visitor, false);
 }
 

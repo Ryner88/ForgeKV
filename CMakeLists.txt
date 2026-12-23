@@ -50,8 +50,10 @@ if(NOT GTest_FOUND)
 endif()
 
 add_executable(forgekv_tests tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp
-                           tests/integration/append_only_log_test.cpp)
+                           tests/integration/append_only_log_test.cpp
+                           tests/integration/append_only_log_failure_test.cpp)
 target_link_libraries(forgekv_tests PRIVATE GTest::gtest_main forgekv_append_only_log)
+target_link_options(forgekv_tests PRIVATE "LINKER:--wrap=write" "LINKER:--wrap=fdatasync")
 include(GoogleTest)
 gtest_discover_tests(forgekv_tests)
 
