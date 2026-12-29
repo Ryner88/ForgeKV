@@ -106,7 +106,7 @@ GetResult KeyValueEngine::get(Bytes key) const {
     if (!entry->second.has_value()) {
         return {EngineError::NotFound, {}};
     }
-    auto result = log_->read_put(*entry->second, key);
+    auto result = log_->read_put(entry->second.value_or(RecordLocation{}), key);
     if (result.error == LogError::Corruption) {
         needs_recovery_.store(true);
     }
