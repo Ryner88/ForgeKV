@@ -1,5 +1,6 @@
 #include "forgekv/key_value_engine.hpp"
 
+#include <array>
 #include <atomic>
 #include <barrier>
 #include <cstddef>
@@ -154,10 +155,66 @@ TEST_F(KeyValueTest, GetRejectsChangedPayloadAndOpenDiscardsPartialIndex) {
     const auto result = engine->get(key);
     EXPECT_EQ(result.error, EngineError::Corruption);
     EXPECT_TRUE(result.value.empty());
+    EXPECT_EQ(engine->get(key).error, EngineError::Io);
+    EXPECT_EQ(engine->put(key, first), EngineError::Io);
     engine.reset();
     const auto opened = KeyValueEngine::open(database);
     EXPECT_EQ(opened.error, EngineError::Corruption);
     EXPECT_EQ(opened.engine, nullptr);
+}
+
+TEST_F(KeyValueTest, ConcurrentCorruptReadsRequireRecoveryBeforeWrites) {
+    ASSERT_EQ(engine->put(key, first), EngineError::None);
+    const auto path = database / "storage.log";
+    const auto size = std::filesystem::file_size(path);
+    {
+        std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+        ASSERT_TRUE(file.seekp(-1, std::ios::end));
+        ASSERT_TRUE(file.put('X'));
+    }
+
+    std::barrier start(3);
+    std::array<EngineError, 2> errors{};
+    auto reader = [&](std::size_t index) {
+        start.arrive_and_wait();
+        errors[index] = engine->get(key).error;
+    };
+    std::thread left(reader, 0);
+    std::thread right(reader, 1);
+    start.arrive_and_wait();
+    left.join();
+    right.join();
+    for (const auto error : errors) {
+        EXPECT_TRUE(error == EngineError::Corruption || error == EngineError::Io);
+    }
+    EXPECT_EQ(engine->put(key, second), EngineError::Io);
+    EXPECT_EQ(std::filesystem::file_size(path), size);
+}
+
+TEST_F(KeyValueTest, FailedReplayDoesNotExposeEarlierRecords) {
+    const Buffer other{std::byte{'z'}};
+    ASSERT_EQ(engine->put(key, first), EngineError::None);
+    ASSERT_EQ(engine->put(other, second), EngineError::None);
+    engine.reset();
+    const auto path = database / "storage.log";
+    const auto size = std::filesystem::file_size(path);
+    {
+        std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+        ASSERT_TRUE(file.seekp(-1, std::ios::end));
+        ASSERT_TRUE(file.put('X'));
+    }
+    auto failed = KeyValueEngine::open(database);
+    EXPECT_EQ(failed.error, EngineError::Corruption);
+    EXPECT_EQ(failed.engine, nullptr);
+    EXPECT_EQ(std::filesystem::file_size(path), size);
+    {
+        std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+        ASSERT_TRUE(file.seekp(-1, std::ios::end));
+        ASSERT_TRUE(file.put('v'));
+    }
+    ASSERT_NO_FATAL_FAILURE(reopen());
+    expect_value(key, first);
+    expect_value(other, second);
 }
 
 TEST_F(KeyValueTest, RejectsValidFrameForDifferentKeyAndStaleSequence) {

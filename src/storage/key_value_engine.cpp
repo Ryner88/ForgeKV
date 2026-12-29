@@ -42,7 +42,12 @@ bool KeyValueEngine::KeyLess::operator()(Bytes left, Bytes right) const {
 
 OpenEngineResult KeyValueEngine::open(const std::filesystem::path& directory) {
     auto engine = std::unique_ptr<KeyValueEngine>(new KeyValueEngine());
-    auto opened = AppendOnlyLog::open(directory, [&](const Record& record, std::uint64_t offset) {
+    auto opened = AppendOnlyLog::open(directory);
+    if (opened.error != LogError::None) {
+        return {engine_error(opened.error), nullptr};
+    }
+    engine->log_ = std::move(opened.log);
+    const auto replayed = engine->log_->scan([&](const Record& record, std::uint64_t offset) {
         auto& entry = engine->index_[record.key];
         if (record.operation == Operation::Delete) {
             entry.reset();
@@ -50,10 +55,9 @@ OpenEngineResult KeyValueEngine::open(const std::filesystem::path& directory) {
             entry = RecordLocation{offset, record.sequence, record.value.size()};
         }
     });
-    if (opened.error != LogError::None) {
-        return {engine_error(opened.error), nullptr};
+    if (replayed != LogError::None) {
+        return {engine_error(replayed), nullptr};
     }
-    engine->log_ = std::move(opened.log);
     return {EngineError::None, std::move(engine)};
 }
 
@@ -102,7 +106,10 @@ GetResult KeyValueEngine::get(Bytes key) const {
     if (!entry->second.has_value()) {
         return {EngineError::NotFound, {}};
     }
-    auto result = log_->read_put(entry->second.value_or(RecordLocation{}), key);
+    auto result = log_->read_put(*entry->second, key);
+    if (result.error == LogError::Corruption) {
+        needs_recovery_.store(true);
+    }
     return {engine_error(result.error), std::move(result.value)};
 }
 

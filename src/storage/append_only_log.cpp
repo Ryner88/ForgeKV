@@ -185,7 +185,7 @@ AppendOnlyLog::~AppendOnlyLog() {
     ::close(directory_fd_);
 }
 
-OpenLogResult AppendOnlyLog::open(const std::filesystem::path& directory, const Visitor& replay) {
+OpenLogResult AppendOnlyLog::open(const std::filesystem::path& directory) {
     std::error_code path_error;
     const auto absolute = std::filesystem::absolute(directory, path_error).lexically_normal();
     if (path_error || absolute.filename().empty()) {
@@ -255,21 +255,18 @@ OpenLogResult AppendOnlyLog::open(const std::filesystem::path& directory, const 
     if (::fsync(parent_fd.get()) != 0) {
         return {LogError::Io, nullptr};
     }
-    const LogError recovered = log->recover(replay);
+    const LogError recovered = log->recover();
     if (recovered != LogError::None) {
         return {recovered, nullptr};
     }
     return {LogError::None, std::move(log)};
 }
 
-LogError AppendOnlyLog::recover(const Visitor& replay) {
+LogError AppendOnlyLog::recover() {
     return traverse(
         [&](const Record& record, std::uint64_t offset) {
             last_sequence_ = record.sequence;
             end_offset_ = offset + kRecordHeaderSize + record.key.size() + record.value.size();
-            if (replay) {
-                replay(record, offset);
-            }
         },
         true);
 }

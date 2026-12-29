@@ -120,7 +120,9 @@ forgekv::EngineError example() {
 ```
 
 A missing key returns `EngineError::NotFound`. After a write or sync
-failure, close and reopen the database before reading or writing.
+failure, or a GET that detects corruption, close and reopen the database
+before reading or writing. The call that detects corruption returns
+`EngineError::Corruption`; subsequent calls return `EngineError::Io`.
 Recovery can retain a complete record even if the caller saw an error.
 
 ## License

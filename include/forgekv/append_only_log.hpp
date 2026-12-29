@@ -46,8 +46,7 @@ class AppendOnlyLog {
   public:
     using Visitor = std::function<void(const Record&, std::uint64_t)>;
 
-    // Discard any state built by replay if opening the log fails.
-    static OpenLogResult open(const std::filesystem::path& directory, const Visitor& replay = {});
+    static OpenLogResult open(const std::filesystem::path& directory);
 
     AppendOnlyLog(const AppendOnlyLog&) = delete;
     AppendOnlyLog& operator=(const AppendOnlyLog&) = delete;
@@ -66,7 +65,7 @@ class AppendOnlyLog {
     };
 
     explicit AppendOnlyLog(FileHandles handles);
-    LogError recover(const Visitor& replay);
+    LogError recover();
     LogError traverse(const Visitor& visitor, bool truncate_tail) const;
 
     int directory_fd_;
