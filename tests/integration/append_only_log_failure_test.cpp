@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <new>
 #include <stdexcept>
 #include <vector>
 
@@ -17,6 +18,9 @@ namespace {
 
 enum class InjectedFailure : std::uint8_t { None, Sync, NoSpace, PartialWrite };
 thread_local InjectedFailure injected_failure = InjectedFailure::None;
+#ifdef FORGEKV_WRAP_NEW
+thread_local std::size_t fail_allocation_size = 0;
+#endif
 
 } // namespace
 
@@ -24,6 +28,18 @@ thread_local InjectedFailure injected_failure = InjectedFailure::None;
 // NOLINTBEGIN(bugprone-reserved-identifier)
 extern "C" ssize_t __real_write(int fd, const void* data, size_t size);
 extern "C" int __real_fdatasync(int fd);
+
+#ifdef FORGEKV_WRAP_NEW
+extern "C" void* __real__Znwm(std::size_t size);
+
+extern "C" void* __wrap__Znwm(std::size_t size) {
+    if (fail_allocation_size != 0 && size == fail_allocation_size) {
+        fail_allocation_size = 0;
+        throw std::bad_alloc();
+    }
+    return __real__Znwm(size);
+}
+#endif
 
 extern "C" ssize_t __wrap_write(int fd, const void* data, size_t size) {
     if (injected_failure == InjectedFailure::NoSpace) {
@@ -184,6 +200,42 @@ TEST(KeyValueFailure, PartialOverwriteRecoversPreviousValue) {
 TEST(KeyValueFailure, DiskFullRecoversPreviousValue) {
     check_failed_put(InjectedFailure::NoSpace, false);
 }
+
+#ifdef FORGEKV_WRAP_NEW
+TEST(KeyValueFailure, FailedFrameAllocationPreservesLiveIndex) {
+    using forgekv::EngineError;
+    using forgekv::KeyValueEngine;
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    auto opened = KeyValueEngine::open(database);
+    ASSERT_EQ(opened.error, EngineError::None);
+    const std::vector<std::byte> live{std::byte{'a'}};
+    const std::vector<std::byte> missing{std::byte{'b'}};
+    const std::vector<std::byte> old_value{std::byte{42}};
+    const std::vector<std::byte> value(2048, std::byte{1});
+    ASSERT_EQ(opened.engine->put(live, old_value), EngineError::None);
+
+    const auto fail_put = [&](const std::vector<std::byte>& key) {
+        const auto before = std::filesystem::file_size(database / "storage.log");
+        // Fail the encoded frame allocation after the index reservation.
+        fail_allocation_size = forgekv::kRecordHeaderSize + key.size() + value.size();
+        EXPECT_THROW(static_cast<void>(opened.engine->put(key, value)), std::bad_alloc);
+        fail_allocation_size = 0;
+        EXPECT_EQ(std::filesystem::file_size(database / "storage.log"), before);
+    };
+
+    fail_put(live);
+    EXPECT_EQ(opened.engine->get(live).value, old_value);
+    fail_put(missing);
+    const auto removed = opened.engine->delete_key(missing);
+    EXPECT_EQ(removed.error, EngineError::None);
+    EXPECT_FALSE(removed.existed);
+    fail_put(missing);
+    EXPECT_EQ(opened.engine->get(missing).error, EngineError::NotFound);
+    EXPECT_EQ(opened.engine->get(live).value, old_value);
+    EXPECT_EQ(opened.engine->put(missing, value), EngineError::None);
+}
+#endif
 
 void check_failed_delete(InjectedFailure failure, bool complete_frame) {
     using forgekv::EngineError;

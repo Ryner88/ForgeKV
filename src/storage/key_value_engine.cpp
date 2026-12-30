@@ -78,12 +78,22 @@ EngineError KeyValueEngine::put(Bytes key, Bytes value) {
 
     // Reserve space under the write lock so publication after sync cannot allocate.
     const auto [entry, inserted] = index_.try_emplace(record.key);
-    RecordLocation location{};
-    const auto error = log_->append(record, &location);
-    if (error != LogError::None) {
+    const auto discard_reservation = [&] {
         if (inserted) {
             index_.erase(entry);
         }
+    };
+    RecordLocation location{};
+    LogError error{};
+    try {
+        error = log_->append(record, &location);
+    } catch (...) {
+        // Encoding the frame can throw before the first write.
+        discard_reservation();
+        throw;
+    }
+    if (error != LogError::None) {
+        discard_reservation();
         needs_recovery_ = error == LogError::Io;
         return engine_error(error);
     }
