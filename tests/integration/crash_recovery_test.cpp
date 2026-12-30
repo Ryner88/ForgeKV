@@ -1,6 +1,7 @@
 #include "forgekv/append_only_log.hpp"
 #include "forgekv/key_value_engine.hpp"
 
+#include <cerrno>
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
@@ -60,8 +61,18 @@ void append_in_child(const std::filesystem::path& log_path, const Buffer& frame,
         if (fd < 0) {
             ::_exit(10);
         }
-        const auto written = ::write(fd, frame.data(), count);
-        ::_exit(written == static_cast<ssize_t>(count) ? 0 : 11);
+        std::size_t written = 0;
+        while (written < count) {
+            const auto chunk = ::write(fd, frame.data() + written, count - written);
+            if (chunk < 0 && errno == EINTR) {
+                continue;
+            }
+            if (chunk <= 0) {
+                ::_exit(11);
+            }
+            written += static_cast<std::size_t>(chunk);
+        }
+        ::_exit(0);
     }
     expect_child_success(child);
 }
