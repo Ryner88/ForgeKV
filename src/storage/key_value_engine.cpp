@@ -91,6 +91,35 @@ EngineError KeyValueEngine::put(Bytes key, Bytes value) {
     return EngineError::None;
 }
 
+DeleteResult KeyValueEngine::delete_key(Bytes key) {
+    const std::unique_lock lock(mutex_);
+    if (needs_recovery_) {
+        return {EngineError::Io, false};
+    }
+    if (!valid_key(key)) {
+        return {EngineError::InvalidArgument, false};
+    }
+    const auto last = log_->last_sequence();
+    if (last == std::numeric_limits<std::uint64_t>::max()) {
+        return {EngineError::Unavailable, false};
+    }
+    const Record record{Operation::Delete, last + 1, {key.begin(), key.end()}, {}};
+
+    // Reserve the tombstone entry before syncing so publication cannot allocate.
+    const auto [entry, inserted] = index_.try_emplace(record.key);
+    const bool existed = !inserted && entry->second.has_value();
+    const auto error = log_->append(record);
+    if (error != LogError::None) {
+        if (inserted) {
+            index_.erase(entry);
+        }
+        needs_recovery_ = error == LogError::Io;
+        return {engine_error(error), false};
+    }
+    entry->second.reset();
+    return {EngineError::None, existed};
+}
+
 GetResult KeyValueEngine::get(Bytes key) const {
     const std::shared_lock lock(mutex_);
     if (needs_recovery_) {

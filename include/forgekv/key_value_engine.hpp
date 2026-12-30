@@ -38,6 +38,11 @@ struct GetResult {
     std::vector<std::byte> value;
 };
 
+struct DeleteResult {
+    EngineError error;
+    bool existed;
+};
+
 class KeyValueEngine {
   public:
     using Bytes = std::span<const std::byte>;
@@ -46,6 +51,7 @@ class KeyValueEngine {
 
     // A write or sync failure, or detected corruption, requires closing and reopening.
     [[nodiscard]] EngineError put(Bytes key, Bytes value);
+    [[nodiscard]] DeleteResult delete_key(Bytes key);
     [[nodiscard]] GetResult get(Bytes key) const;
 
   private:

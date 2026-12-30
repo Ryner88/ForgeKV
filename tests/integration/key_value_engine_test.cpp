@@ -112,6 +112,73 @@ TEST_F(KeyValueTest, ReplayedTombstoneHidesEarlierValueUntilNewPut) {
     expect_value(key, second);
 }
 
+TEST_F(KeyValueTest, DeletePersistsTombstonesAndReportsPriorValue) {
+    const Buffer binary{std::byte{'k'}, std::byte{0}, std::byte{0xff}};
+    ASSERT_EQ(engine->put(binary, {}), EngineError::None);
+    const auto removed = engine->delete_key(binary);
+    EXPECT_EQ(removed.error, EngineError::None);
+    EXPECT_TRUE(removed.existed);
+    EXPECT_EQ(engine->get(binary).error, EngineError::NotFound);
+    ASSERT_NO_FATAL_FAILURE(reopen());
+    EXPECT_EQ(engine->get(binary).error, EngineError::NotFound);
+
+    const auto repeated = engine->delete_key(binary);
+    EXPECT_EQ(repeated.error, EngineError::None);
+    EXPECT_FALSE(repeated.existed);
+    ASSERT_EQ(engine->put(binary, second), EngineError::None);
+    expect_value(binary, second);
+    ASSERT_NO_FATAL_FAILURE(reopen());
+    expect_value(binary, second);
+
+    engine.reset();
+    auto opened = AppendOnlyLog::open(database);
+    ASSERT_EQ(opened.error, LogError::None);
+    std::vector<Operation> operations;
+    ASSERT_EQ(opened.log->scan([&](const forgekv::Record& record, std::uint64_t) {
+        operations.push_back(record.operation);
+        if (record.operation == Operation::Delete) {
+            EXPECT_TRUE(record.value.empty());
+        }
+    }),
+              LogError::None);
+    EXPECT_EQ(operations, (std::vector<Operation>{Operation::Put, Operation::Delete,
+                                                  Operation::Delete, Operation::Put}));
+    EXPECT_EQ(opened.log->last_sequence(), 4);
+}
+
+TEST_F(KeyValueTest, DeleteMissingKeyStillAppendsDurableTombstone) {
+    const auto path = database / "storage.log";
+    const auto before = std::filesystem::file_size(path);
+    const auto removed = engine->delete_key(key);
+    EXPECT_EQ(removed.error, EngineError::None);
+    EXPECT_FALSE(removed.existed);
+    EXPECT_GT(std::filesystem::file_size(path), before);
+    ASSERT_NO_FATAL_FAILURE(reopen());
+    EXPECT_EQ(engine->get(key).error, EngineError::NotFound);
+    ASSERT_EQ(engine->put(key, first), EngineError::None);
+    EXPECT_TRUE(engine->delete_key(key).existed);
+    ASSERT_NO_FATAL_FAILURE(reopen());
+    EXPECT_EQ(engine->get(key).error, EngineError::NotFound);
+}
+
+TEST_F(KeyValueTest, CorruptTombstoneCannotResurrectPreviousValue) {
+    ASSERT_EQ(engine->put(key, first), EngineError::None);
+    const auto removed = engine->delete_key(key);
+    ASSERT_EQ(removed.error, EngineError::None);
+    engine.reset();
+    const auto path = database / "storage.log";
+    const auto size = std::filesystem::file_size(path);
+    {
+        std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+        ASSERT_TRUE(file.seekp(-1, std::ios::end));
+        ASSERT_TRUE(file.put('X'));
+    }
+    const auto opened = KeyValueEngine::open(database);
+    EXPECT_EQ(opened.error, EngineError::Corruption);
+    EXPECT_EQ(opened.engine, nullptr);
+    EXPECT_EQ(std::filesystem::file_size(path), size);
+}
+
 TEST_F(KeyValueTest, InvalidArgumentsLeaveTheLogAndIndexIntact) {
     ASSERT_EQ(engine->put(key, first), EngineError::None);
     const auto path = database / "storage.log";
@@ -123,9 +190,46 @@ TEST_F(KeyValueTest, InvalidArgumentsLeaveTheLogAndIndexIntact) {
     EXPECT_EQ(engine->put(large_key, first), EngineError::InvalidArgument);
     EXPECT_EQ(engine->get(large_key).error, EngineError::InvalidArgument);
     EXPECT_EQ(engine->put(key, large_value), EngineError::InvalidArgument);
+    EXPECT_EQ(engine->delete_key({}).error, EngineError::InvalidArgument);
+    EXPECT_EQ(engine->delete_key(large_key).error, EngineError::InvalidArgument);
     EXPECT_EQ(std::filesystem::file_size(path), before);
     expect_value(key, first);
     EXPECT_EQ(engine->put(key, second), EngineError::None);
+}
+
+TEST_F(KeyValueTest, ConcurrentDeleteAndPutExposeCompleteStates) {
+    ASSERT_EQ(engine->put(key, first), EngineError::None);
+    std::atomic<bool> ok = true;
+    std::barrier start(3);
+    constexpr int operations = 32;
+    std::thread writer([&] {
+        start.arrive_and_wait();
+        for (int i = 0; i < operations; ++i) {
+            const auto removed = engine->delete_key(key);
+            if (removed.error != EngineError::None || !removed.existed ||
+                engine->put(key, second) != EngineError::None) {
+                ok.store(false);
+            }
+        }
+    });
+    std::thread reader([&] {
+        start.arrive_and_wait();
+        for (int i = 0; i < operations * 8; ++i) {
+            const auto found = engine->get(key);
+            if (found.error != EngineError::NotFound &&
+                (found.error != EngineError::None ||
+                 (found.value != first && found.value != second))) {
+                ok.store(false);
+            }
+        }
+    });
+    start.arrive_and_wait();
+    writer.join();
+    reader.join();
+    ASSERT_TRUE(ok.load());
+    expect_value(key, second);
+    ASSERT_NO_FATAL_FAILURE(reopen());
+    expect_value(key, second);
 }
 
 TEST_F(KeyValueTest, ResumesAtLastCompleteFrameAfterTailRecovery) {

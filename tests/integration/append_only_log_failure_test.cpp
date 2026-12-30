@@ -185,4 +185,74 @@ TEST(KeyValueFailure, DiskFullRecoversPreviousValue) {
     check_failed_put(InjectedFailure::NoSpace, false);
 }
 
+void check_failed_delete(InjectedFailure failure, bool complete_frame) {
+    using forgekv::EngineError;
+    using forgekv::KeyValueEngine;
+    const std::vector<std::byte> key{std::byte{'k'}};
+    const std::vector<std::byte> value{std::byte{'v'}};
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    auto opened = KeyValueEngine::open(database);
+    ASSERT_EQ(opened.error, EngineError::None);
+    ASSERT_EQ(opened.engine->put(key, value), EngineError::None);
+
+    injected_failure = failure;
+    const auto removed = opened.engine->delete_key(key);
+    injected_failure = InjectedFailure::None;
+    EXPECT_EQ(removed.error, EngineError::Io);
+    EXPECT_FALSE(removed.existed);
+    EXPECT_EQ(opened.engine->get(key).error, EngineError::Io);
+    EXPECT_EQ(opened.engine->delete_key(key).error, EngineError::Io);
+    EXPECT_EQ(opened.engine->put(key, value), EngineError::Io);
+
+    opened.engine.reset();
+    auto recovered = KeyValueEngine::open(database);
+    ASSERT_EQ(recovered.error, EngineError::None);
+    const auto found = recovered.engine->get(key);
+    if (complete_frame) {
+        EXPECT_EQ(found.error, EngineError::NotFound);
+    } else {
+        EXPECT_EQ(found.error, EngineError::None);
+        EXPECT_EQ(found.value, value);
+    }
+    const auto next = recovered.engine->delete_key(key);
+    EXPECT_EQ(next.error, EngineError::None);
+    EXPECT_EQ(next.existed, !complete_frame);
+}
+
+TEST(KeyValueFailure, FailedDeleteSyncCanRecoverCompleteTombstone) {
+    check_failed_delete(InjectedFailure::Sync, true);
+}
+
+TEST(KeyValueFailure, PartialDeleteRecoversPreviousValue) {
+    check_failed_delete(InjectedFailure::PartialWrite, false);
+}
+
+TEST(KeyValueFailure, DiskFullDeleteRecoversPreviousValue) {
+    check_failed_delete(InjectedFailure::NoSpace, false);
+}
+
+TEST(KeyValueFailure, FailedMissingKeyDeleteRequiresRecovery) {
+    using forgekv::EngineError;
+    using forgekv::KeyValueEngine;
+    const std::vector<std::byte> key{std::byte{'k'}};
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    auto opened = KeyValueEngine::open(database);
+    ASSERT_EQ(opened.error, EngineError::None);
+    injected_failure = InjectedFailure::NoSpace;
+    const auto removed = opened.engine->delete_key(key);
+    injected_failure = InjectedFailure::None;
+    EXPECT_EQ(removed.error, EngineError::Io);
+    EXPECT_FALSE(removed.existed);
+    EXPECT_EQ(opened.engine->get(key).error, EngineError::Io);
+    opened.engine.reset();
+    auto recovered = KeyValueEngine::open(database);
+    ASSERT_EQ(recovered.error, EngineError::None);
+    EXPECT_EQ(recovered.engine->get(key).error, EngineError::NotFound);
+    const auto next = recovered.engine->delete_key(key);
+    EXPECT_EQ(next.error, EngineError::None);
+    EXPECT_FALSE(next.existed);
+}
+
 } // namespace

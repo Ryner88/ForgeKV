@@ -1,6 +1,6 @@
 # Storage Engine Specification
 
-Standalone PUT and GET are implemented. The public DELETE operation and cluster operations remain planned.
+Standalone PUT, GET, and DELETE are implemented. Cluster operations remain planned.
 
 ## Ownership and files
 
@@ -26,7 +26,9 @@ The replay policy distinguishes an incomplete final frame from a fully present f
 
 `KeyValueEngine::open` builds a private ordered map by scanning the log after recovery succeeds. If the scan fails, open discards the provisional map and returns no engine. Each entry owns its binary key and stores the latest PUT offset, sequence and value length, or a tombstone for an existing DELETE record. Values stay in the log.
 
-A writer holds the engine lock exclusively from sequence allocation through index publication. It reserves index space before the append and publishes the location only after the log sync succeeds. A write or sync failure makes both PUT and GET return an I/O error until reopen, including lookups of missing keys. Reopening decides which complete records survived.
+A writer holds the engine lock exclusively from sequence allocation through index publication. It reserves index space before the append and publishes the location only after the log sync succeeds. A write or sync failure makes PUT, DELETE, and GET return an I/O error until reopen, including lookups of missing keys. Reopening decides which complete records survived.
+
+`delete_key` appends and syncs a DELETE frame even when the key is absent or already tombstoned. Its result reports whether a value was visible immediately before the operation. On an error, this flag is false and makes no claim about the outcome; recovery determines whether a complete tombstone survived. A successful DELETE publishes a tombstone only after sync.
 
 Readers share the engine lock through lookup and positional read. GET uses the bounded indexed lengths to read one frame, validates both checksums and the expected sequence, then checks the operation, key and value length. The caller receives an owned byte vector. A successful empty value and a missing key have different result codes.
 
