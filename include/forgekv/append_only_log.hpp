@@ -59,6 +59,7 @@ class AppendOnlyLog {
     std::uint64_t last_sequence() const;
 
   private:
+    friend class KeyValueEngine;
     struct FileHandles {
         int directory;
         int log;

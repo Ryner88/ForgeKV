@@ -31,6 +31,8 @@ enum class InjectedFailure : std::uint8_t {
 };
 constexpr int kExitBeforeSync = 73;
 thread_local InjectedFailure injected_failure = InjectedFailure::None;
+thread_local int fail_write_on_call = 0;
+thread_local int exit_write_on_call = 0;
 #ifdef FORGEKV_WRAP_NEW
 thread_local std::size_t fail_allocation_size = 0;
 #endif
@@ -56,6 +58,19 @@ extern "C" void* __wrap__Znwm(std::size_t size) {
 #endif
 
 extern "C" ssize_t __wrap_write(int fd, const void* data, size_t size) {
+    if (exit_write_on_call > 0) {
+        --exit_write_on_call;
+        if (exit_write_on_call == 0) {
+            ::_exit(74);
+        }
+    }
+    if (fail_write_on_call > 0) {
+        --fail_write_on_call;
+        if (fail_write_on_call == 0) {
+            errno = ENOSPC;
+            return -1;
+        }
+    }
     if (injected_failure == InjectedFailure::InterruptedWrite) {
         injected_failure = InjectedFailure::None;
         errno = EINTR;
@@ -255,6 +270,84 @@ TEST(KeyValueFailure, FailedTailTruncationBlocksOpenUntilRecoverySucceeds) {
 
 TEST(KeyValueFailure, FailedTailSyncBlocksOpenUntilRecoverySucceeds) {
     check_failed_tail_recovery(InjectedFailure::Sync);
+}
+
+TEST(KeyValueFailure, InterruptedRestoreResumesBeforeOpenReturns) {
+    using forgekv::EngineError;
+    using forgekv::KeyValueEngine;
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    const std::vector<std::byte> a{std::byte{'a'}};
+    const std::vector<std::byte> b{std::byte{'b'}};
+    const std::vector<std::byte> old_value{std::byte{'1'}};
+    const std::vector<std::byte> new_value{std::byte{'2'}};
+    auto opened = KeyValueEngine::open(database);
+    ASSERT_EQ(opened.error, EngineError::None);
+    ASSERT_EQ(opened.engine->put(a, old_value), EngineError::None);
+    ASSERT_EQ(opened.engine->put(b, old_value), EngineError::None);
+    ASSERT_EQ(opened.engine->create_snapshot("old"), EngineError::None);
+    ASSERT_EQ(opened.engine->put(a, new_value), EngineError::None);
+    ASSERT_EQ(opened.engine->put(b, new_value), EngineError::None);
+
+    fail_write_on_call = 3;
+    EXPECT_EQ(opened.engine->restore_snapshot("old"), EngineError::Io);
+    EXPECT_EQ(fail_write_on_call, 0);
+    EXPECT_EQ(opened.engine->get(a).error, EngineError::Io);
+    EXPECT_EQ(opened.engine->put(b, new_value), EngineError::Io);
+    opened.engine.reset();
+
+    auto recovered = KeyValueEngine::open(database);
+    ASSERT_EQ(recovered.error, EngineError::None);
+    ASSERT_NE(recovered.engine, nullptr);
+    EXPECT_EQ(recovered.engine->get(a).value, old_value);
+    EXPECT_EQ(recovered.engine->get(b).value, old_value);
+    EXPECT_FALSE(std::filesystem::exists(database / "RESTORE.intent"));
+    EXPECT_EQ(recovered.engine->put(a, new_value), EngineError::None);
+    recovered.engine.reset();
+    auto reopened = KeyValueEngine::open(database);
+    ASSERT_EQ(reopened.error, EngineError::None);
+    EXPECT_EQ(reopened.engine->get(a).value, new_value);
+}
+
+TEST(KeyValueFailure, ProcessExitDuringRestoreResumesOnNextOpen) {
+    using forgekv::EngineError;
+    using forgekv::KeyValueEngine;
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    const std::vector<std::byte> a{std::byte{'a'}};
+    const std::vector<std::byte> b{std::byte{'b'}};
+    const std::vector<std::byte> old_value{std::byte{'1'}};
+    const std::vector<std::byte> new_value{std::byte{'2'}};
+    auto opened = KeyValueEngine::open(database);
+    ASSERT_EQ(opened.error, EngineError::None);
+    ASSERT_EQ(opened.engine->put(a, old_value), EngineError::None);
+    ASSERT_EQ(opened.engine->put(b, old_value), EngineError::None);
+    ASSERT_EQ(opened.engine->create_snapshot("old"), EngineError::None);
+    ASSERT_EQ(opened.engine->put(a, new_value), EngineError::None);
+    ASSERT_EQ(opened.engine->put(b, new_value), EngineError::None);
+    opened.engine.reset();
+
+    const auto child = ::fork();
+    ASSERT_GE(child, 0);
+    if (child == 0) {
+        auto restoring = KeyValueEngine::open(database);
+        if (restoring.error != EngineError::None) {
+            ::_exit(75);
+        }
+        exit_write_on_call = 3;
+        (void)restoring.engine->restore_snapshot("old");
+        ::_exit(76);
+    }
+    int status = 0;
+    ASSERT_EQ(::waitpid(child, &status, 0), child);
+    ASSERT_TRUE(WIFEXITED(status));
+    ASSERT_EQ(WEXITSTATUS(status), 74);
+    auto recovered = KeyValueEngine::open(database);
+    ASSERT_EQ(recovered.error, EngineError::None);
+    ASSERT_NE(recovered.engine, nullptr);
+    EXPECT_EQ(recovered.engine->get(a).value, old_value);
+    EXPECT_EQ(recovered.engine->get(b).value, old_value);
+    EXPECT_FALSE(std::filesystem::exists(database / "RESTORE.intent"));
 }
 
 TEST(KeyValueFailure, ReopenAfterExitBetweenTruncateAndSyncRequiresSync) {

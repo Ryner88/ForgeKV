@@ -13,6 +13,9 @@ One process owns one database directory at a time. Opening it requires an exclus
 | PUT(key, value) | Append a PUT record, make it durable, then publish the new index entry and acknowledge. | Submit to the leader's Raft log; apply through the committed-entry interface only. |
 | GET(key) | Read the latest indexed record; return NotFound for absent keys or tombstones. | Leader only, after a Raft read barrier and application through its read index. |
 | DELETE(key) | Append a tombstone even if the key is absent; return whether a value previously existed. | Submit to Raft and apply a committed tombstone in order. |
+| CREATE SNAPSHOT(name) | Save the live state in an immutable file. | Unsupported. |
+| COMPARE SNAPSHOTS(from, to) | Report added, modified and deleted keys. | Unsupported. |
+| RESTORE SNAPSHOT(name) | Append the changes needed to recover an earlier live state. | Unsupported. |
 
 PUT and DELETE are serialized per database. Keys and values are opaque bytes and obey the limits in [record-format.md](record-format.md). A zero-length value is distinct from an absent key. An API call returns a typed result or error; it must not report success before the persistence conditions in [durability.md](durability.md) hold. Concurrent GETs observe one complete committed operation at a time, never a partly appended record.
 
@@ -36,8 +39,8 @@ Readers share the engine lock through lookup and positional read. GET uses the b
 
 Standalone writes use the next sequence number. In cluster mode, the sequence number is the committed Raft log index, and only `apply_committed` may append to the storage log. A database directory cannot switch between standalone and cluster mode without an explicit migration procedure; opening it in the wrong mode fails. The [storage-to-Raft interface](storage-raft-interface.md) defines restart reconciliation and duplicate application.
 
-Snapshot create, compare, and restore are standalone-only operations. Cluster snapshot restoration is rejected. A later snapshot specification will define its file format and restore transaction. Network snapshot transfer and dynamic membership remain outside the approved scope.
+Snapshot create, compare, and restore are standalone-only operations. Cluster snapshot restoration is rejected. The [snapshot specification](snapshots.md) defines its file format and restore transaction. Network snapshot transfer and dynamic membership remain outside the approved scope.
 
 ## Errors and acceptance tests
 
-The public API distinguishes NotFound, InvalidArgument, UnsupportedMode, Unavailable, Corruption, LockUnavailable, UnsafePath, and I/O failure. UnsafePath means the database path or a file fails ownership, permission, or symlink safety checks. Cluster operations return Unavailable when no leader or quorum can be confirmed; an indeterminate write response does not promise that the operation was absent. Disk-full and sync failures are I/O failures and cannot be acknowledged as successful writes. Tests must cover binary keys and values, zero-length PUT values, repeated PUT and DELETE, missing-key DELETE, concurrent reads and writes, replay, invalid lengths, checksums, partial tails, and wrong-mode opening.
+The public API distinguishes NotFound, AlreadyExists, InvalidArgument, UnsupportedMode, Unavailable, Corruption, LockUnavailable, UnsafePath, and I/O failure. UnsafePath means the database path or a file fails ownership, permission, or symlink safety checks. Cluster operations return Unavailable when no leader or quorum can be confirmed; an indeterminate write response does not promise that the operation was absent. Disk-full and sync failures are I/O failures and cannot be acknowledged as successful writes. Tests must cover binary keys and values, zero-length PUT values, repeated PUT and DELETE, missing-key DELETE, concurrent reads and writes, replay, invalid lengths, checksums, partial tails, and wrong-mode opening.

@@ -9,6 +9,7 @@
 #include <memory>
 #include <shared_mutex>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace forgekv {
@@ -16,6 +17,7 @@ namespace forgekv {
 enum class EngineError {
     None,
     NotFound,
+    AlreadyExists,
     InvalidArgument,
     UnsupportedMode,
     Unavailable,
@@ -42,6 +44,20 @@ struct DeleteResult {
     bool existed;
 };
 
+enum class SnapshotChangeKind { Added, Modified, Deleted };
+
+struct SnapshotChange {
+    std::vector<std::byte> key;
+    SnapshotChangeKind kind;
+
+    bool operator==(const SnapshotChange&) const = default;
+};
+
+struct CompareSnapshotsResult {
+    EngineError error;
+    std::vector<SnapshotChange> changes;
+};
+
 class KeyValueEngine {
   public:
     using Bytes = std::span<const std::byte>;
@@ -52,6 +68,10 @@ class KeyValueEngine {
     [[nodiscard]] EngineError put(Bytes key, Bytes value);
     [[nodiscard]] DeleteResult delete_key(Bytes key);
     [[nodiscard]] GetResult get(Bytes key) const;
+    [[nodiscard]] EngineError create_snapshot(const std::string& name);
+    [[nodiscard]] CompareSnapshotsResult compare_snapshots(const std::string& from,
+                                                           const std::string& to) const;
+    [[nodiscard]] EngineError restore_snapshot(const std::string& name);
 
   private:
     KeyValueEngine() = default;
@@ -60,6 +80,10 @@ class KeyValueEngine {
         using is_transparent = void;
         bool operator()(Bytes left, Bytes right) const;
     };
+
+    EngineError put_unlocked(Bytes key, Bytes value);
+    DeleteResult delete_unlocked(Bytes key);
+    EngineError finish_restore_unlocked(const std::string& name);
 
     // The index owns live keys; DELETE tombstones remain in the durable log.
     std::map<std::vector<std::byte>, RecordLocation, KeyLess> index_;
