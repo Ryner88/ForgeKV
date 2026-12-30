@@ -48,11 +48,11 @@ OpenEngineResult KeyValueEngine::open(const std::filesystem::path& directory) {
     }
     engine->log_ = std::move(opened.log);
     const auto replayed = engine->log_->scan([&](const Record& record, std::uint64_t offset) {
-        auto& entry = engine->index_[record.key];
         if (record.operation == Operation::Delete) {
-            entry.reset();
+            engine->index_.erase(record.key);
         } else {
-            entry = RecordLocation{offset, record.sequence, record.value.size()};
+            engine->index_.insert_or_assign(
+                record.key, RecordLocation{offset, record.sequence, record.value.size()});
         }
     });
     if (replayed != LogError::None) {
@@ -78,17 +78,54 @@ EngineError KeyValueEngine::put(Bytes key, Bytes value) {
 
     // Reserve space under the write lock so publication after sync cannot allocate.
     const auto [entry, inserted] = index_.try_emplace(record.key);
-    RecordLocation location{};
-    const auto error = log_->append(record, &location);
-    if (error != LogError::None) {
+    const auto discard_reservation = [&] {
         if (inserted) {
             index_.erase(entry);
         }
+    };
+    RecordLocation location{};
+    LogError error{};
+    try {
+        error = log_->append(record, &location);
+    } catch (...) {
+        // Encoding the frame can throw before the first write.
+        discard_reservation();
+        throw;
+    }
+    if (error != LogError::None) {
+        discard_reservation();
         needs_recovery_ = error == LogError::Io;
         return engine_error(error);
     }
     entry->second = location;
     return EngineError::None;
+}
+
+DeleteResult KeyValueEngine::delete_key(Bytes key) {
+    const std::unique_lock lock(mutex_);
+    if (needs_recovery_) {
+        return {EngineError::Io, false};
+    }
+    if (!valid_key(key)) {
+        return {EngineError::InvalidArgument, false};
+    }
+    const auto last = log_->last_sequence();
+    if (last == std::numeric_limits<std::uint64_t>::max()) {
+        return {EngineError::Unavailable, false};
+    }
+    const Record record{Operation::Delete, last + 1, {key.begin(), key.end()}, {}};
+
+    const auto entry = index_.find(key);
+    const bool existed = entry != index_.end();
+    const auto error = log_->append(record);
+    if (error != LogError::None) {
+        needs_recovery_ = error == LogError::Io;
+        return {engine_error(error), false};
+    }
+    if (existed) {
+        index_.erase(entry);
+    }
+    return {EngineError::None, existed};
 }
 
 GetResult KeyValueEngine::get(Bytes key) const {
@@ -103,10 +140,7 @@ GetResult KeyValueEngine::get(Bytes key) const {
     if (entry == index_.end()) {
         return {EngineError::NotFound, {}};
     }
-    if (!entry->second.has_value()) {
-        return {EngineError::NotFound, {}};
-    }
-    auto result = log_->read_put(entry->second.value_or(RecordLocation{}), key);
+    auto result = log_->read_put(entry->second, key);
     if (result.error == LogError::Corruption) {
         needs_recovery_.store(true);
     }

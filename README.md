@@ -86,11 +86,11 @@ and [storage-to-Raft interface](docs/design/storage-raft-interface.md).
 
 ## Current Implementation Status
 
-The standalone engine supports durable PUT and indexed GET.
+The standalone engine supports durable PUT and DELETE, and indexed GET.
 It rebuilds the in-memory index from the binary log when opened.
-Public DELETE, snapshots, terminal interfaces and Raft are pending.
+Snapshots, terminal interfaces and Raft are pending.
 
-### Standalone PUT and GET
+### Standalone PUT, GET and DELETE
 
 Link `forgekv_key_value_engine` and include `forgekv/key_value_engine.hpp`.
 Call `KeyValueEngine::open(path)` once per database. The directory must
@@ -115,12 +115,20 @@ forgekv::EngineError example() {
     }
     auto result = db.engine->get(key);
     // On success, result.value owns the bytes and can be empty.
-    return result.error;
+    if (result.error != forgekv::EngineError::None) {
+        return result.error;
+    }
+    const auto removed = db.engine->delete_key(key);
+    // removed.existed is true if a value was visible before this tombstone.
+    return removed.error;
 }
 ```
 
-A missing key returns `EngineError::NotFound`. After a write or sync
-failure, or a GET that detects corruption, close and reopen the database
+A missing key returns `EngineError::NotFound`. DELETE appends a durable
+tombstone even for a missing key; `DeleteResult::existed` reports whether
+a value was visible immediately before it, and is false on error.
+After a write or sync failure, or a GET that detects corruption,
+close and reopen the database
 before reading or writing. The call that detects corruption returns
 `EngineError::Corruption`; subsequent calls return `EngineError::Io`.
 Recovery can retain a complete record even if the caller saw an error.

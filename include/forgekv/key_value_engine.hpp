@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <map>
 #include <memory>
-#include <optional>
 #include <shared_mutex>
 #include <span>
 #include <vector>
@@ -38,6 +37,11 @@ struct GetResult {
     std::vector<std::byte> value;
 };
 
+struct DeleteResult {
+    EngineError error;
+    bool existed;
+};
+
 class KeyValueEngine {
   public:
     using Bytes = std::span<const std::byte>;
@@ -46,6 +50,7 @@ class KeyValueEngine {
 
     // A write or sync failure, or detected corruption, requires closing and reopening.
     [[nodiscard]] EngineError put(Bytes key, Bytes value);
+    [[nodiscard]] DeleteResult delete_key(Bytes key);
     [[nodiscard]] GetResult get(Bytes key) const;
 
   private:
@@ -56,8 +61,8 @@ class KeyValueEngine {
         bool operator()(Bytes left, Bytes right) const;
     };
 
-    // Owned keys, borrowed lookups. A disengaged location represents a tombstone.
-    std::map<std::vector<std::byte>, std::optional<RecordLocation>, KeyLess> index_;
+    // The index owns live keys; DELETE tombstones remain in the durable log.
+    std::map<std::vector<std::byte>, RecordLocation, KeyLess> index_;
     std::unique_ptr<AppendOnlyLog> log_;
     mutable std::shared_mutex mutex_;
     mutable std::atomic<bool> needs_recovery_ = false;
