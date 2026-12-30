@@ -18,13 +18,13 @@ PUT and DELETE are serialized per database. Keys and values are opaque bytes and
 
 ## Index and replay
 
-The in-memory index maps each key to the offset and value length of its latest valid PUT, or to a tombstone state. On startup, the log completes recovery before the engine scans it into a private index. A scan failure discards the engine and its provisional index; only a fully rebuilt index is returned to callers. A valid DELETE hides the key but does not remove earlier records. Replay also reconstructs the latest sequence number. The index is a cache of validated log history; it is not a separately authoritative file.
+The in-memory index maps each key to the offset and value length of its latest valid PUT, or to a tombstone state. On startup, the log completes recovery and reconstructs the latest sequence number before the engine scans it into a private index. A scan failure discards the engine and its provisional index; only a fully rebuilt index is returned to callers. A valid DELETE hides the key but does not remove earlier records. The index is a cache of validated log history; it is not a separately authoritative file.
 
 The replay policy distinguishes an incomplete final frame from a fully present frame that fails validation. A complete header must pass its header checksum and field validation before a short payload is classified as an incomplete tail. An incomplete final frame can be removed only under the conditions in [durability.md](durability.md). A bad checksum, invalid field, sequence gap, or damage before the end is corruption and makes opening fail. The engine must not silently skip or overwrite damaged records.
 
 ### Standalone implementation
 
-`KeyValueEngine::open` builds a private ordered map during the log's recovery pass. A failed open discards the partial map. Each entry owns its binary key and stores the latest PUT offset, sequence and value length, or a tombstone for an existing DELETE record. Values stay in the log.
+`KeyValueEngine::open` builds a private ordered map by scanning the log after recovery succeeds. If the scan fails, open discards the provisional map and returns no engine. Each entry owns its binary key and stores the latest PUT offset, sequence and value length, or a tombstone for an existing DELETE record. Values stay in the log.
 
 A writer holds the engine lock exclusively from sequence allocation through index publication. It reserves index space before the append and publishes the location only after the log sync succeeds. A write or sync failure makes both PUT and GET return an I/O error until reopen, including lookups of missing keys. Reopening decides which complete records survived.
 
