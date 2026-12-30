@@ -72,7 +72,7 @@ are project quality controls, not academic requirements.
 Local checks, when the tools are installed:
 
     git ls-files -z '*.cpp' '*.hpp' '*.h' | xargs -0 -r clang-format --dry-run --Werror
-    clang-tidy experiments/cpp20_check.cpp src/serialization/record_codec.cpp src/storage/append_only_log.cpp src/storage/key_value_engine.cpp tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp tests/integration/append_only_log_test.cpp tests/integration/append_only_log_failure_test.cpp tests/integration/crash_recovery_test.cpp tests/integration/key_value_engine_test.cpp -p build/gcc --quiet
+    clang-tidy experiments/cpp20_check.cpp src/serialization/record_codec.cpp src/storage/append_only_log.cpp src/storage/key_value_engine.cpp src/storage/snapshot_store.cpp tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp tests/integration/append_only_log_test.cpp tests/integration/append_only_log_failure_test.cpp tests/integration/crash_recovery_test.cpp tests/integration/key_value_engine_test.cpp tests/integration/snapshot_management_test.cpp -p build/gcc --quiet
     cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --suppress=missingIncludeSystem -Iinclude experiments src include
 
 ## Development Roadmap
@@ -91,7 +91,8 @@ It rebuilds the in-memory index from the binary log when opened.
 Open trims any incomplete final record and syncs the log before accepting
 writes, even on a retry that finds no remaining tail. A damaged complete
 record makes open fail without changing the log.
-Snapshots, terminal interfaces and Raft are pending.
+Standalone snapshot creation, comparison and restoration are implemented.
+Terminal interfaces and Raft are pending.
 
 ### Standalone PUT, GET and DELETE
 
@@ -135,6 +136,16 @@ close and reopen the database
 before reading or writing. The call that detects corruption returns
 `EngineError::Corruption`; subsequent calls return `EngineError::Io`.
 Recovery can retain a complete record even if the caller saw an error.
+
+### Standalone snapshots
+
+`create_snapshot(name)` saves the live keys and values at one committed log
+sequence. `compare_snapshots(from, to)` returns keys added, modified or deleted
+between two saved states. `restore_snapshot(name)` appends the changes needed to
+recover that state while keeping earlier log records. Snapshot names contain 1 to
+64 ASCII letters, digits, underscores or hyphens. A name cannot be reused.
+An interrupted restore resumes before the next open returns a usable engine.
+See the [snapshot format and restore contract](docs/design/snapshots.md).
 
 ## License
 

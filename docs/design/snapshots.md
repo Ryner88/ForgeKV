@@ -48,6 +48,11 @@ tombstones needed to make the live state equal the selected snapshot. It does no
 replace or truncate the log. The public call first validates the entire snapshot.
 It then publishes a durable `RESTORE.intent` containing the snapshot name and a
 checksum before appending any changes. The named snapshot cannot be replaced.
+The intent is 80 bytes: `FKVR` at offset 0, version 1 as a 32-bit integer at
+offset 4, name length at offset 8, a zero-padded 64-byte ASCII name at offset
+12, and CRC32C of bytes 0 through 75 at offset 76. A temporary intent is
+synced, linked to `RESTORE.intent`, removed by its temporary name, and followed
+by a directory sync before log changes begin.
 
 If restore stops after publishing its intent, the engine requires recovery and
 rejects further operations. On the next open, log recovery and index replay occur

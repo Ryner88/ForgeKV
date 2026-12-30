@@ -34,7 +34,7 @@ add_library(forgekv_append_only_log src/storage/append_only_log.cpp)
 target_link_libraries(forgekv_append_only_log PUBLIC forgekv_record_codec)
 target_compile_options(forgekv_append_only_log PRIVATE -Wall -Wextra -Wpedantic)
 
-add_library(forgekv_key_value_engine src/storage/key_value_engine.cpp)
+add_library(forgekv_key_value_engine src/storage/key_value_engine.cpp src/storage/snapshot_store.cpp)
 target_link_libraries(forgekv_key_value_engine PUBLIC forgekv_append_only_log)
 target_compile_options(forgekv_key_value_engine PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -58,6 +58,7 @@ add_executable(forgekv_tests tests/unit/cpp20_environment_test.cpp tests/unit/re
                            tests/integration/append_only_log_failure_test.cpp
                            tests/integration/crash_recovery_test.cpp
                            tests/integration/key_value_engine_test.cpp)
+target_sources(forgekv_tests PRIVATE tests/integration/snapshot_management_test.cpp)
 target_link_libraries(forgekv_tests PRIVATE GTest::gtest_main forgekv_key_value_engine)
 target_link_options(forgekv_tests PRIVATE "LINKER:--wrap=write" "LINKER:--wrap=fdatasync"
                                          "LINKER:--wrap=ftruncate")
