@@ -72,7 +72,7 @@ are project quality controls, not academic requirements.
 Local checks, when the tools are installed:
 
     git ls-files -z '*.cpp' '*.hpp' '*.h' | xargs -0 -r clang-format --dry-run --Werror
-    clang-tidy experiments/cpp20_check.cpp src/serialization/record_codec.cpp src/storage/append_only_log.cpp src/storage/key_value_engine.cpp tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp tests/integration/append_only_log_test.cpp tests/integration/append_only_log_failure_test.cpp tests/integration/key_value_engine_test.cpp -p build/gcc --quiet
+    clang-tidy experiments/cpp20_check.cpp src/serialization/record_codec.cpp src/storage/append_only_log.cpp src/storage/key_value_engine.cpp tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp tests/integration/append_only_log_test.cpp tests/integration/append_only_log_failure_test.cpp tests/integration/crash_recovery_test.cpp tests/integration/key_value_engine_test.cpp -p build/gcc --quiet
     cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++20 --suppress=missingIncludeSystem -Iinclude experiments src include
 
 ## Development Roadmap
@@ -88,6 +88,9 @@ and [storage-to-Raft interface](docs/design/storage-raft-interface.md).
 
 The standalone engine supports durable PUT and DELETE, and indexed GET.
 It rebuilds the in-memory index from the binary log when opened.
+Open trims any incomplete final record and syncs the log before accepting
+writes, even on a retry that finds no remaining tail. A damaged complete
+record makes open fail without changing the log.
 Snapshots, terminal interfaces and Raft are pending.
 
 ### Standalone PUT, GET and DELETE

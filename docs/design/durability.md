@@ -1,6 +1,6 @@
 # Durability and Crash Recovery Specification
 
-Status: proposed implementation contract for Week 1. These guarantees are targets for implementation and testing, not claims about the current code.
+Status: standalone log replay, incomplete-tail recovery, and damaged-record rejection are implemented and tested with process exits and injected I/O failures. Operating-system crash tests and the Raft guarantees remain planned.
 
 ## Failure model and guarantee
 
@@ -18,6 +18,8 @@ A successful C++ stream flush or a successful `write` alone does not meet this g
 ## Recovery and corruption
 
 Open under the exclusive database lock. Replay only complete, valid frames in sequence order. If fewer than 36 final bytes remain, or a valid complete header declares a payload extending beyond EOF, truncate to the last valid frame and sync that truncation before accepting new writes. Validate a complete header, including its header CRC, fields, and sequence, before treating a short payload as an incomplete tail. This is safe only because the write path never acknowledges before syncing a complete frame. A bad header CRC, frame CRC, invalid field, unsupported version, or wrong sequence is corruption, even at the tail: fail open rather than guessing which history to discard. Corruption in the middle likewise fails open. Preserve the damaged file for diagnosis; no automatic magic-byte resynchronization or repair is allowed.
+
+Every standalone open calls `fdatasync` on the log after validation and any required truncation, before returning a writable handle. A prior process may have exited or received a sync error after the file length changed. Even an empty log needs this check. If the sync fails, open returns an I/O error and no handle. Scans on an open handle remain read-only.
 
 A crash can leave a complete, valid record that was not acknowledged. Recovery retains and exposes it. The API and tests must explicitly allow this outcome for interrupted calls. A crash between a successful sync and index publication also recovers the record by replay.
 

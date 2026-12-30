@@ -1,22 +1,35 @@
 #include "forgekv/append_only_log.hpp"
 #include "forgekv/key_value_engine.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <new>
 #include <stdexcept>
 #include <vector>
 
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <gtest/gtest.h>
 
 namespace {
 
-enum class InjectedFailure : std::uint8_t { None, Sync, NoSpace, PartialWrite };
+enum class InjectedFailure : std::uint8_t {
+    None,
+    Sync,
+    NoSpace,
+    PartialWrite,
+    InterruptedWrite,
+    ShortWrite,
+    Truncate,
+    ExitBeforeSync
+};
+constexpr int kExitBeforeSync = 73;
 thread_local InjectedFailure injected_failure = InjectedFailure::None;
 #ifdef FORGEKV_WRAP_NEW
 thread_local std::size_t fail_allocation_size = 0;
@@ -28,6 +41,7 @@ thread_local std::size_t fail_allocation_size = 0;
 // NOLINTBEGIN(bugprone-reserved-identifier)
 extern "C" ssize_t __real_write(int fd, const void* data, size_t size);
 extern "C" int __real_fdatasync(int fd);
+extern "C" int __real_ftruncate(int fd, off_t length);
 
 #ifdef FORGEKV_WRAP_NEW
 extern "C" void* __real__Znwm(std::size_t size);
@@ -42,6 +56,15 @@ extern "C" void* __wrap__Znwm(std::size_t size) {
 #endif
 
 extern "C" ssize_t __wrap_write(int fd, const void* data, size_t size) {
+    if (injected_failure == InjectedFailure::InterruptedWrite) {
+        injected_failure = InjectedFailure::None;
+        errno = EINTR;
+        return -1;
+    }
+    if (injected_failure == InjectedFailure::ShortWrite) {
+        injected_failure = InjectedFailure::None;
+        return __real_write(fd, data, std::min(size, std::size_t{3}));
+    }
     if (injected_failure == InjectedFailure::NoSpace) {
         injected_failure = InjectedFailure::None;
         errno = ENOSPC;
@@ -55,12 +78,24 @@ extern "C" ssize_t __wrap_write(int fd, const void* data, size_t size) {
 }
 
 extern "C" int __wrap_fdatasync(int fd) {
+    if (injected_failure == InjectedFailure::ExitBeforeSync) {
+        ::_exit(kExitBeforeSync);
+    }
     if (injected_failure == InjectedFailure::Sync) {
         injected_failure = InjectedFailure::None;
         errno = EIO;
         return -1;
     }
     return __real_fdatasync(fd);
+}
+
+extern "C" int __wrap_ftruncate(int fd, off_t length) {
+    if (injected_failure == InjectedFailure::Truncate) {
+        injected_failure = InjectedFailure::None;
+        errno = EIO;
+        return -1;
+    }
+    return __real_ftruncate(fd, length);
 }
 // NOLINTEND(bugprone-reserved-identifier)
 
@@ -136,6 +171,129 @@ TEST(AppendOnlyLogFailure, PartialWriteHidesIncompleteTailUntilRecovery) {
 
 TEST(AppendOnlyLogFailure, NoSpaceHidesFailedWriteUntilRecovery) {
     check_failed_append(InjectedFailure::NoSpace, 1);
+}
+
+void check_retried_write(InjectedFailure failure) {
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    auto opened = forgekv::AppendOnlyLog::open(database);
+    ASSERT_EQ(opened.error, forgekv::LogError::None);
+    const forgekv::Record record{forgekv::Operation::Put, 1, {std::byte{'k'}}, {std::byte{'v'}}};
+    injected_failure = failure;
+    const auto result = opened.log->append(record);
+    const bool injected = injected_failure == InjectedFailure::None;
+    injected_failure = InjectedFailure::None;
+    ASSERT_TRUE(injected);
+    ASSERT_EQ(result, forgekv::LogError::None);
+    opened.log.reset();
+    auto recovered = forgekv::AppendOnlyLog::open(database);
+    ASSERT_EQ(recovered.error, forgekv::LogError::None);
+    EXPECT_EQ(recovered.log->last_sequence(), 1);
+    std::vector<forgekv::Record> records;
+    ASSERT_EQ(recovered.log->scan(
+                  [&](const forgekv::Record& found, std::uint64_t) { records.push_back(found); }),
+              forgekv::LogError::None);
+    EXPECT_EQ(records, (std::vector<forgekv::Record>{record}));
+}
+
+TEST(AppendOnlyLogFailure, RetriesInterruptedWrite) {
+    check_retried_write(InjectedFailure::InterruptedWrite);
+}
+
+TEST(AppendOnlyLogFailure, CompletesShortWrite) {
+    check_retried_write(InjectedFailure::ShortWrite);
+}
+
+void expect_failed_recovery(const std::filesystem::path& database, InjectedFailure failure) {
+    injected_failure = failure;
+    const auto failed = forgekv::KeyValueEngine::open(database);
+    const bool injected = injected_failure == InjectedFailure::None;
+    injected_failure = InjectedFailure::None;
+    EXPECT_TRUE(injected);
+    EXPECT_EQ(failed.error, forgekv::EngineError::Io);
+    EXPECT_EQ(failed.engine, nullptr);
+}
+
+void check_failed_tail_recovery(InjectedFailure failure) {
+    using forgekv::EngineError;
+    using forgekv::KeyValueEngine;
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    const std::vector<std::byte> key{std::byte{'k'}};
+    const std::vector<std::byte> value{std::byte{'v'}};
+    auto opened = KeyValueEngine::open(database);
+    ASSERT_EQ(opened.error, EngineError::None);
+    ASSERT_EQ(opened.engine->put(key, value), EngineError::None);
+    opened.engine.reset();
+    const auto path = database / "storage.log";
+    const auto valid_size = std::filesystem::file_size(path);
+    {
+        std::ofstream tail(path, std::ios::binary | std::ios::app);
+        ASSERT_TRUE(tail.write("FKV", 3));
+    }
+
+    // A failed sync leaves a complete-looking log. Reopening must still retry the sync.
+    const auto expected_size = failure == InjectedFailure::Truncate ? valid_size + 3 : valid_size;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        SCOPED_TRACE(attempt);
+        expect_failed_recovery(database, failure);
+        ASSERT_EQ(std::filesystem::file_size(path), expected_size);
+    }
+
+    auto recovered = KeyValueEngine::open(database);
+    ASSERT_EQ(recovered.error, EngineError::None);
+    EXPECT_EQ(std::filesystem::file_size(path), valid_size);
+    const auto found = recovered.engine->get(key);
+    ASSERT_EQ(found.error, EngineError::None);
+    EXPECT_EQ(found.value, value);
+    EXPECT_EQ(recovered.engine->put(key, {}), EngineError::None);
+}
+
+TEST(KeyValueFailure, FailedTailTruncationBlocksOpenUntilRecoverySucceeds) {
+    check_failed_tail_recovery(InjectedFailure::Truncate);
+}
+
+TEST(KeyValueFailure, FailedTailSyncBlocksOpenUntilRecoverySucceeds) {
+    check_failed_tail_recovery(InjectedFailure::Sync);
+}
+
+TEST(KeyValueFailure, ReopenAfterExitBetweenTruncateAndSyncRequiresSync) {
+    using forgekv::EngineError;
+    using forgekv::KeyValueEngine;
+    TempDirectory temporary;
+    const auto database = temporary.path() / "database";
+    const auto path = database / "storage.log";
+    auto opened = KeyValueEngine::open(database);
+    ASSERT_EQ(opened.error, EngineError::None);
+    opened.engine.reset();
+    {
+        std::ofstream tail(path, std::ios::binary | std::ios::app);
+        ASSERT_TRUE(tail.write("FKV", 3));
+    }
+    ASSERT_EQ(std::filesystem::file_size(path), 3U);
+
+    const pid_t child = ::fork();
+    ASSERT_GE(child, 0);
+    if (child == 0) {
+        injected_failure = InjectedFailure::ExitBeforeSync;
+        static_cast<void>(KeyValueEngine::open(database));
+        ::_exit(1);
+    }
+    int status = 0;
+    ASSERT_EQ(::waitpid(child, &status, 0), child);
+    ASSERT_TRUE(WIFEXITED(status));
+    ASSERT_EQ(WEXITSTATUS(status), kExitBeforeSync);
+    ASSERT_EQ(std::filesystem::file_size(path), 0U);
+
+    expect_failed_recovery(database, InjectedFailure::Sync);
+    auto recovered = KeyValueEngine::open(database);
+    ASSERT_EQ(recovered.error, EngineError::None);
+    const std::vector<std::byte> key{std::byte{'k'}};
+    ASSERT_EQ(recovered.engine->put(key, {}), EngineError::None);
+    recovered.engine.reset();
+    auto reopened = KeyValueEngine::open(database);
+    ASSERT_EQ(reopened.error, EngineError::None);
+    EXPECT_EQ(reopened.engine->get(key).error, EngineError::None);
 }
 
 void check_failed_put(InjectedFailure failure, bool complete_frame) {
