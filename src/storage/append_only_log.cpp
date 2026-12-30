@@ -263,12 +263,18 @@ OpenLogResult AppendOnlyLog::open(const std::filesystem::path& directory) {
 }
 
 LogError AppendOnlyLog::recover() {
-    return traverse(
+    const auto result = traverse(
         [&](const Record& record, std::uint64_t offset) {
             last_sequence_ = record.sequence;
             end_offset_ = offset + kRecordHeaderSize + record.key.size() + record.value.size();
         },
         true);
+    if (result != LogError::None) {
+        return result;
+    }
+    // A previous open may have truncated the tail but failed or exited before syncing it.
+    // A clean-looking EOF cannot distinguish that case from a durable truncation.
+    return ::fdatasync(log_fd_) == 0 ? LogError::None : LogError::Io;
 }
 
 LogError AppendOnlyLog::traverse(const Visitor& visitor, bool truncate_tail) const {
@@ -322,7 +328,7 @@ LogError AppendOnlyLog::traverse(const Visitor& visitor, bool truncate_tail) con
         if (!truncate_tail) {
             return LogError::Corruption;
         }
-        if (::ftruncate(log_fd_, static_cast<off_t>(offset)) != 0 || ::fdatasync(log_fd_) != 0) {
+        if (::ftruncate(log_fd_, static_cast<off_t>(offset)) != 0) {
             return LogError::Io;
         }
     }
