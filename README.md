@@ -88,6 +88,8 @@ and [storage-to-Raft interface](docs/design/storage-raft-interface.md).
 
 The standalone engine supports durable PUT and DELETE, and indexed GET.
 It rebuilds the in-memory index from the binary log when opened.
+Open trims an incomplete final record and syncs the truncation before accepting
+writes. A damaged complete record makes open fail without changing the log.
 Snapshots, terminal interfaces and Raft are pending.
 
 ### Standalone PUT, GET and DELETE

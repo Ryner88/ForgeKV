@@ -1,6 +1,6 @@
 # Durability and Crash Recovery Specification
 
-Status: proposed implementation contract for Week 1. These guarantees are targets for implementation and testing, not claims about the current code.
+Status: standalone log replay, incomplete-tail recovery, and damaged-record rejection are implemented and tested with process exits and injected I/O failures. Operating-system crash tests and the Raft guarantees remain planned.
 
 ## Failure model and guarantee
 

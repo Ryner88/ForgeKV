@@ -56,9 +56,11 @@ endif()
 add_executable(forgekv_tests tests/unit/cpp20_environment_test.cpp tests/unit/record_codec_test.cpp
                            tests/integration/append_only_log_test.cpp
                            tests/integration/append_only_log_failure_test.cpp
+                           tests/integration/crash_recovery_test.cpp
                            tests/integration/key_value_engine_test.cpp)
 target_link_libraries(forgekv_tests PRIVATE GTest::gtest_main forgekv_key_value_engine)
-target_link_options(forgekv_tests PRIVATE "LINKER:--wrap=write" "LINKER:--wrap=fdatasync")
+target_link_options(forgekv_tests PRIVATE "LINKER:--wrap=write" "LINKER:--wrap=fdatasync"
+                                         "LINKER:--wrap=ftruncate")
 # GCC and Clang on 64-bit Linux use _Znwm for operator new(std::size_t).
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     target_link_options(forgekv_tests PRIVATE "LINKER:--wrap=_Znwm")
