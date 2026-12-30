@@ -36,7 +36,7 @@ Readers share the engine lock through lookup and positional read. GET uses the b
 
 Standalone writes use the next sequence number. In cluster mode, the sequence number is the committed Raft log index, and only `apply_committed` may append to the storage log. A database directory cannot switch between standalone and cluster mode without an explicit migration procedure; opening it in the wrong mode fails. The [storage-to-Raft interface](storage-raft-interface.md) defines restart reconciliation and duplicate application.
 
-Snapshot create, compare, and restore are standalone-only operations. Cluster snapshot restoration is rejected. A later snapshot specification will define its file format and restore transaction. Network snapshot transfer and dynamic membership remain outside the approved scope.
+Snapshot create, compare, and restore are standalone-only operations. Cluster snapshot restoration is rejected. The [snapshot specification](snapshots.md) defines its file format and restore transaction. Network snapshot transfer and dynamic membership remain outside the approved scope.
 
 ## Errors and acceptance tests
 
