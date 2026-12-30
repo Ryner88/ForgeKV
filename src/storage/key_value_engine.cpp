@@ -48,11 +48,11 @@ OpenEngineResult KeyValueEngine::open(const std::filesystem::path& directory) {
     }
     engine->log_ = std::move(opened.log);
     const auto replayed = engine->log_->scan([&](const Record& record, std::uint64_t offset) {
-        auto& entry = engine->index_[record.key];
         if (record.operation == Operation::Delete) {
-            entry.reset();
+            engine->index_.erase(record.key);
         } else {
-            entry = RecordLocation{offset, record.sequence, record.value.size()};
+            engine->index_.insert_or_assign(
+                record.key, RecordLocation{offset, record.sequence, record.value.size()});
         }
     });
     if (replayed != LogError::None) {
@@ -105,18 +105,16 @@ DeleteResult KeyValueEngine::delete_key(Bytes key) {
     }
     const Record record{Operation::Delete, last + 1, {key.begin(), key.end()}, {}};
 
-    // Reserve the tombstone entry before syncing so publication cannot allocate.
-    const auto [entry, inserted] = index_.try_emplace(record.key);
-    const bool existed = !inserted && entry->second.has_value();
+    const auto entry = index_.find(key);
+    const bool existed = entry != index_.end();
     const auto error = log_->append(record);
     if (error != LogError::None) {
-        if (inserted) {
-            index_.erase(entry);
-        }
         needs_recovery_ = error == LogError::Io;
         return {engine_error(error), false};
     }
-    entry->second.reset();
+    if (existed) {
+        index_.erase(entry);
+    }
     return {EngineError::None, existed};
 }
 
@@ -132,10 +130,7 @@ GetResult KeyValueEngine::get(Bytes key) const {
     if (entry == index_.end()) {
         return {EngineError::NotFound, {}};
     }
-    if (!entry->second.has_value()) {
-        return {EngineError::NotFound, {}};
-    }
-    auto result = log_->read_put(entry->second.value_or(RecordLocation{}), key);
+    auto result = log_->read_put(entry->second, key);
     if (result.error == LogError::Corruption) {
         needs_recovery_.store(true);
     }

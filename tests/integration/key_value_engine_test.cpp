@@ -153,6 +153,18 @@ TEST_F(KeyValueTest, DeleteMissingKeyStillAppendsDurableTombstone) {
     EXPECT_EQ(removed.error, EngineError::None);
     EXPECT_FALSE(removed.existed);
     EXPECT_GT(std::filesystem::file_size(path), before);
+    engine.reset();
+    auto opened = AppendOnlyLog::open(database);
+    ASSERT_EQ(opened.error, LogError::None);
+    std::vector<forgekv::Record> records;
+    ASSERT_EQ(opened.log->scan(
+                  [&](const forgekv::Record& record, std::uint64_t) { records.push_back(record); }),
+              LogError::None);
+    ASSERT_EQ(records.size(), 1);
+    EXPECT_EQ(records.front().operation, Operation::Delete);
+    EXPECT_EQ(records.front().key, key);
+    EXPECT_TRUE(records.front().value.empty());
+    opened.log.reset();
     ASSERT_NO_FATAL_FAILURE(reopen());
     EXPECT_EQ(engine->get(key).error, EngineError::NotFound);
     ASSERT_EQ(engine->put(key, first), EngineError::None);

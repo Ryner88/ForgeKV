@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <map>
 #include <memory>
-#include <optional>
 #include <shared_mutex>
 #include <span>
 #include <vector>
@@ -62,8 +61,8 @@ class KeyValueEngine {
         bool operator()(Bytes left, Bytes right) const;
     };
 
-    // Owned keys, borrowed lookups. A disengaged location represents a tombstone.
-    std::map<std::vector<std::byte>, std::optional<RecordLocation>, KeyLess> index_;
+    // The index owns live keys; DELETE tombstones remain in the durable log.
+    std::map<std::vector<std::byte>, RecordLocation, KeyLess> index_;
     std::unique_ptr<AppendOnlyLog> log_;
     mutable std::shared_mutex mutex_;
     mutable std::atomic<bool> needs_recovery_ = false;
